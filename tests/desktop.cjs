@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const root = path.resolve(__dirname, "..");
 const out = path.join(root, ".local", "qa"),
-	docs = path.join(root, "docs");
+	docs = path.join(out, "screens");
 fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(docs, { recursive: true });
 app.setPath("userData", fs.mkdtempSync(path.join(out, "profile-")));
@@ -18,6 +18,8 @@ const phrases = [
 ];
 let transcriptions = 0;
 global.fetch = async (url, request) => {
+	if (url === "https://api.fish.audio/v1/tts")
+		return new Response(fs.readFileSync(path.join(root, "ui/ready.mp3")));
 	assert.equal(url, "https://api.fish.audio/v1/asr");
 	assert.ok(request.body.get("audio").size > 1000);
 	return Response.json({ text: phrases[transcriptions++] || "" });
@@ -49,10 +51,11 @@ async function main() {
 	}
 	await js("document.getElementById('options').click()");
 	await until(() => js("!document.getElementById('settings').hidden"));
-	await js(`const form=document.getElementById('prefs');form.elements.name.value='Нова';form.elements.speak.checked=false;
+	await js(`const form=document.getElementById('prefs');form.elements.name.value='Нова';form.elements.speak.checked=true;
+    window.audioStarts=0;const start=AudioBufferSourceNode.prototype.start;AudioBufferSourceNode.prototype.start=function(...args){window.audioStarts++;return start.apply(this,args)};
     form.elements.wakeEnabled.checked=true;
     Object.defineProperty(navigator.mediaDevices,'getUserMedia',{value:async()=>{
-      const audio=new AudioContext(),osc=audio.createOscillator(),gain=audio.createGain(),out=audio.createMediaStreamDestination();
+      const audio=new AudioContext({sampleRate:16000}),osc=audio.createOscillator(),gain=audio.createGain(),out=audio.createMediaStreamDestination();
       osc.connect(gain);gain.connect(out);gain.gain.value=0;osc.start();
       await audio.resume();const t=audio.currentTime;gain.gain.setValueAtTime(.2,t+.25);gain.gain.setValueAtTime(0,t+.65);
       setTimeout(()=>audio.close(),3500);return out.stream
@@ -71,6 +74,7 @@ async function main() {
 	assert.equal(history[0].text, "Как тебя зовут?");
 	assert.equal(history[1].text, "Меня зовут Нова.");
 	assert.equal(transcriptions, 3);
+	await until(() => js("window.audioStarts>=2"));
 	await js("document.getElementById('mute').click()");
 	await until(() => js("window.desktop.initial().then(s=>s.settings.muted)"));
 	win.webContents.reload();

@@ -5,6 +5,10 @@ import { matchAddress, wakeNames } from "../dist/shared/identity.js";
 const api = window.desktop,
 	$ = (id) => document.getElementById(id);
 const initial = await api.initial();
+let hasVoice = initial.fish;
+let wakeRetryDelay = 1000;
+let wakeRetryTimer;
+const readyAudio = api.readyAudio().catch(() => null);
 let settings = initial.settings,
 	history = initial.history,
 	memories = initial.memories,
@@ -39,9 +43,11 @@ function setState(value, detail) {
 				: "выключен";
 }
 function cancel() {
+	clearTimeout(wakeRetryTimer);
 	if (current) {
 		current.ctl.abort();
 		void api.cancel(current.id);
+		if (current.speechId) void api.cancel(current.speechId);
 		current = null;
 	}
 	meter = null;
@@ -105,7 +111,8 @@ async function run(mode, typed = "", detail) {
 		let text = typed;
 		if (mode !== "text") {
 			if (settings.muted) throw new Error("Включите микрофон.");
-			if (!(await api.voiceAvailable()))
+			hasVoice = await api.voiceAvailable();
+			if (!hasVoice)
 				throw new Error("Для голоса добавьте FISH_API_KEY в настройках API.");
 			signal.throwIfAborted();
 			setState(
@@ -129,6 +136,7 @@ async function run(mode, typed = "", detail) {
 			setState("PROCESSING", "Распознаю речь…");
 			text = await api.asr(task.id, bytes);
 			signal.throwIfAborted();
+			wakeRetryDelay = 1000;
 		}
 		const address = matchAddress(
 			text,
@@ -145,6 +153,21 @@ async function run(mode, typed = "", detail) {
 				} else {
 					nextMode = "follow";
 					summary = "Слушаю команду…";
+					if (settings.speak && !settings.dnd) {
+						setState("SPEAKING", "Слушаю.");
+						const bytes = await readyAudio;
+						if (bytes)
+							try {
+								await play(
+									bytes.slice(0),
+									settings.output,
+									signal,
+									setTaskMeter,
+								);
+							} catch {
+								signal.throwIfAborted();
+							}
+					}
 				}
 				return;
 			}
@@ -163,44 +186,86 @@ async function run(mode, typed = "", detail) {
 		history.push(result.user, result.answer);
 		showHistory();
 		summary = result.answer.text;
-		if (
-			!result.local &&
-			settings.speak &&
-			!settings.dnd &&
-			(await api.voiceAvailable())
-		) {
+		if (settings.speak && !settings.dnd && (await api.voiceAvailable())) {
 			signal.throwIfAborted();
 			setState("PROCESSING", summary);
-			const bytes = await api.tts(task.id, summary);
-			signal.throwIfAborted();
-			setState("SPEAKING", summary);
-			await play(bytes, settings.output, signal, setTaskMeter);
+			let line = result.local ? result.spoken : summary;
+			if (task.firstAudio && !result.local && line.startsWith(task.firstLine)) {
+				const played = await task.firstAudio;
+				signal.throwIfAborted();
+				if (played) line = line.slice(task.firstLine.length).trim();
+			}
+			if (line) {
+				const bytes = await api.tts(task.id, line);
+				signal.throwIfAborted();
+				setState("SPEAKING", summary);
+				await play(bytes, settings.output, signal, setTaskMeter);
+			}
 		}
 		setState("SUCCESS", summary);
-		await new Promise((resolve) => setTimeout(resolve, 300));
 	} catch (error) {
 		if (signal.aborted) return;
+		task.ctl.abort();
+		if (task.speechId) void api.cancel(task.speechId);
 		const problem = errorText(error);
 		setState("ERROR", summary ? `${summary} · ${problem}` : problem);
 		if (panel === "dialog") {
 			if (task.bubble?.isConnected) task.bubble.lastChild.textContent = problem;
 			else $("history").append(message("assistant", problem));
 		}
-		wakeFailed = true;
+		wakeFailed = mode === "wake" && task.mode === "wake" && !nextMode;
+		if (
+			wakeFailed &&
+			/fetch|network|timeout|HTTP (?:429|5\d\d)|сети/iu.test(problem)
+		) {
+			wakeRetryTimer = setTimeout(() => {
+				wakeFailed = false;
+				if (!current && canWake()) idle();
+			}, wakeRetryDelay);
+			wakeRetryDelay = Math.min(30000, wakeRetryDelay * 2);
+		}
 	} finally {
 		if (current === task) {
 			current = null;
 			setMeter(null);
-			if (state === "ERROR") $("talk").textContent = "Говорить";
-			else if (nextMode) void run(nextMode, "", summary);
+			if (state === "ERROR") {
+				$("talk").textContent = "Говорить";
+				if (canWake()) idle($("status").textContent);
+			} else if (nextMode) void run(nextMode, "", summary);
 			else idle(summary);
 		}
 	}
 }
 api.onDelta((id, text) => {
 	if (current?.id === id) {
-		setState("THINKING", text);
+		setState(current.playingFirst ? "SPEAKING" : "THINKING", text);
 		if (current.bubble) current.bubble.lastChild.textContent = text;
+		const task = current;
+		const sentence = text.match(/^([\s\S]{12,}?[.!?])\s+\S/u)?.[1];
+		if (
+			!task.firstAudio &&
+			sentence &&
+			settings.speak &&
+			!settings.dnd &&
+			hasVoice
+		) {
+			task.firstLine = sentence;
+			task.speechId = crypto.randomUUID();
+			task.firstAudio = (async () => {
+				const bytes = await api.tts(task.speechId, sentence);
+				task.ctl.signal.throwIfAborted();
+				task.playingFirst = true;
+				setState("SPEAKING", text);
+				await play(bytes, settings.output, task.ctl.signal, (node) => {
+					if (current === task) setMeter(node);
+				});
+				return true;
+			})()
+				.catch(() => false)
+				.finally(() => {
+					task.playingFirst = false;
+				});
+		}
 	}
 });
 api.onTool((id) => {
@@ -350,7 +415,10 @@ $("config").onclick = () =>
 $("connect").onclick = async () => {
 	try {
 		const services = await api.connect();
-		if (services) $("prefError").textContent = `Подключено · ${services}`;
+		if (services) {
+			hasVoice = await api.voiceAvailable();
+			$("prefError").textContent = `Подключено · ${services}`;
+		}
 	} catch (error) {
 		$("prefError").textContent = errorText(error);
 	}

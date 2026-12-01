@@ -7,6 +7,10 @@ settings:
 importers:
 
   .:
+    dependencies:
+      free-llm:
+        specifier: https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0
+        version: https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.6.9
@@ -518,6 +522,12 @@ packages:
   form-data@4.0.6:
     resolution: {integrity: sha512-vKatAh4SlVfgbv+YtmhiRjhEMJsYpsG1Y2rMQtR+SVSbytsSD1YGzDIcrAJmdFec88u/+VoGmxnl+80gL1tRCQ==}
     engines: {node: '>= 6'}
+
+  free-llm@https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0:
+    resolution: {gitHosted: true, integrity: sha512-EkM227G5IGxJ2CCCxuRYk+bF8rQwS/RZRP3O0AuicCuyzOQdCBCavj0TqTbUYtcdHpBPhD15iPYzH6P1JUbRvQ==, tarball: https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0}
+    version: 1.4.0
+    engines: {node: '>=18.17'}
+    hasBin: true
 
   fs-extra@10.1.0:
     resolution: {integrity: sha512-oRXApq54ETRj4eMiFzGnHWGy+zo5raudjuxN0b8H7s/RU2oW0Wvsx9O0ACRN/kRq9E8Vu/ReskGB5o3ji+FzHQ==}
@@ -1722,6 +1732,8 @@ snapshots:
       es-set-tostringtag: 2.1.0
       hasown: 2.0.4
       mime-types: 2.1.35
+
+  free-llm@https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0: {}
 
   fs-extra@10.1.0:
     dependencies:

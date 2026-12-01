@@ -3,6 +3,7 @@ const api = {};
 for (const name of [
 	"initial",
 	"voiceAvailable",
+	"readyAudio",
 	"settings",
 	"hide",
 	"config",

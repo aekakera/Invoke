@@ -1,7 +1,7 @@
 {
   "name": "jarvis-ascii",
   "productName": "Jarvis ASCII",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "A desktop voice assistant with a procedural ASCII avatar",
   "private": true,
   "type": "module",
@@ -42,5 +42,8 @@
       "artifactName": "Jarvis-ASCII-Setup-${version}.${ext}"
     }
   },
-  "author": "Jarvis ASCII contributors"
+  "author": "Jarvis ASCII contributors",
+  "dependencies": {
+    "free-llm": "https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0"
+  }
 }

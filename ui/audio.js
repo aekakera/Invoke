@@ -40,7 +40,7 @@ export async function capture(device, signal, mode, onMeter, release) {
 	let context;
 	try {
 		signal.throwIfAborted();
-		context = new AudioContext();
+		context = new AudioContext({ sampleRate: 16000 });
 		await context.audioWorklet.addModule("sampler.js");
 		signal.throwIfAborted();
 		const source = context.createMediaStreamSource(stream),
@@ -87,7 +87,9 @@ export async function capture(device, signal, mode, onMeter, release) {
 					if (prefix.length > 6) prefix.shift();
 				}
 				if (
-					(voiced && (now - lastVoice > 720 || now - start > 22000)) ||
+					(voiced &&
+						(now - lastVoice > (mode === "wake" ? 400 : 540) ||
+							now - start > 22000)) ||
 					(!voiced && mode !== "wake" && now - opened > 8500) ||
 					release.requested
 				)

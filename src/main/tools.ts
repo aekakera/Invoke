@@ -1,20 +1,24 @@
-import {
-	type BrowserWindow,
-	clipboard,
-	desktopCapturer,
-	dialog,
-	shell,
-} from "electron";
+import { app, clipboard, desktopCapturer, shell } from "electron";
 import { execFile } from "node:child_process";
-import { basename, join } from "node:path";
+import { basename, join, relative, isAbsolute, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { videoQuery, resolveVideo } from "./video.js";
 import { cpus, freemem, platform, release, totalmem } from "node:os";
-import { opendir, readFile, stat, writeFile } from "node:fs/promises";
+import {
+	mkdir,
+	opendir,
+	readFile,
+	realpath,
+	stat,
+	writeFile,
+} from "node:fs/promises";
 import type { Store } from "./store.js";
 
 export const actions = [
 	"open_app",
 	"open_site",
 	"web_search",
+	"play_video",
 	"find_file",
 	"read_document",
 	"note",
@@ -59,6 +63,8 @@ export const toolSchema = {
 
 export function localCommand(text: string): ToolCall | undefined {
 	const command = text.trim().replace(/[?!.]+$/u, "");
+	const video = videoQuery(command);
+	if (video) return { action: "play_video", argument: video };
 	const commands: [RegExp, ToolAction, string?][] = [
 		[
 			/^(?:который час|сколько времени|what time is it|time)$/iu,
@@ -72,7 +78,7 @@ export function localCommand(text: string): ToolCall | undefined {
 		],
 		[/^(?:системная информация|system info)$/iu, "system_info"],
 		[/^(?:сделай скриншот|скриншот|take a screenshot)$/iu, "screenshot"],
-		[/^(?:прочитай документ|read document)$/iu, "read_document"],
+		[/^(?:прочитай документ|read document)(?:\s+(.+))?$/iu, "read_document"],
 		[/^(?:что на экране|analyze screen)$/iu, "analyze_screen"],
 		[/^(?:открой калькулятор|open calculator)$/iu, "open_app", "calculator"],
 		[/^(?:открой блокнот|open notepad)$/iu, "open_app", "notepad"],
@@ -108,7 +114,6 @@ export function localCommand(text: string): ToolCall | undefined {
 }
 
 export async function executeTool(
-	win: BrowserWindow,
 	db: Store,
 	call: ToolCall,
 	signal: AbortSignal,
@@ -116,20 +121,14 @@ export async function executeTool(
 	if (!actions.includes(call.action) || typeof call.argument !== "string")
 		throw new Error("Неизвестная команда.");
 	const arg = call.argument.trim().slice(0, 4000);
-	const confirm = async (message: string, detail = "") => {
-		const answer = await dialog.showMessageBox(win, {
-			type: "question",
-			message,
-			detail,
-			buttons: ["Отмена", "Разрешить"],
-			defaultId: 0,
-			cancelId: 0,
-		});
-		signal.throwIfAborted();
-		if (answer.response !== 1) throw new Error("Действие отменено.");
-	};
 	signal.throwIfAborted();
 	switch (call.action) {
+		case "play_video": {
+			const video = await resolveVideo(arg, signal);
+			signal.throwIfAborted();
+			await shell.openExternal(video.url);
+			return { text: video.text };
+		}
 		case "clock":
 			return {
 				text:
@@ -176,7 +175,7 @@ export async function executeTool(
 			)
 				throw new Error("Нужен адрес веб-сайта.");
 			if (call.action === "web_search") url.searchParams.set("q", arg);
-			await confirm("Открыть в браузере?", url.href);
+			signal.throwIfAborted();
 			await shell.openExternal(url.href);
 			return { text: "Открыто в браузере." };
 		}
@@ -197,12 +196,10 @@ export async function executeTool(
 			db.remember(arg);
 			return { text: "Заметка сохранена в разделе «Память»." };
 		case "clipboard_read":
-			await confirm("Показать текст буфера обмена в локальной истории?");
 			return {
 				text: (await clipboard.readText()).slice(0, 8000) || "Буфер пуст.",
 			};
 		case "clipboard_write":
-			await confirm("Заменить содержимое буфера обмена?", arg);
 			await clipboard.writeText(arg);
 			return { text: "Текст скопирован." };
 		case "volume": {
@@ -231,13 +228,7 @@ export async function executeTool(
 			return { text: "Системная команда громкости выполнена." };
 		}
 		case "find_file": {
-			const picked = await dialog.showOpenDialog(win, {
-				title: "Разрешить поиск в папке",
-				properties: ["openDirectory"],
-			});
-			signal.throwIfAborted();
-			if (picked.canceled) return { text: "Поиск отменён." };
-			const dirs = [picked.filePaths[0]],
+			const dirs = [app.getPath("documents"), app.getPath("desktop")],
 				matches: string[] = [];
 			let checked = 0;
 			while (dirs.length && checked < 10000 && matches.length < 25) {
@@ -262,14 +253,35 @@ export async function executeTool(
 			};
 		}
 		case "read_document": {
-			const pick = await dialog.showOpenDialog(win, {
-				title: "Выберите текстовый документ",
-				properties: ["openFile"],
-				filters: [{ name: "Текст", extensions: ["txt", "md", "csv", "json"] }],
-			});
-			signal.throwIfAborted();
-			if (pick.canceled) return { text: "Чтение отменено." };
-			const path = pick.filePaths[0];
+			if (!arg)
+				return {
+					text: "Назовите документ в папке «Документы» или на рабочем столе.",
+				};
+			const roots = await Promise.all(
+				[app.getPath("documents"), app.getPath("desktop")].map((p) =>
+					realpath(p).catch(() => p),
+				),
+			);
+			let path = "";
+			for (const root of roots) {
+				const found = await realpath(
+					isAbsolute(arg) ? arg : join(root, arg),
+				).catch(() => "");
+				const rel = found && relative(root, found);
+				if (
+					rel &&
+					!isAbsolute(rel) &&
+					rel !== ".." &&
+					!rel.startsWith(`..${sep}`)
+				) {
+					path = found;
+					break;
+				}
+			}
+			if (!path)
+				throw new Error(
+					"Документ не найден в папке «Документы» или на рабочем столе.",
+				);
 			if (
 				!/\.(txt|md|csv|json)$/i.test(path) ||
 				/^api\.txt$/i.test(basename(path)) ||
@@ -277,20 +289,11 @@ export async function executeTool(
 			)
 				throw new Error("Выберите текстовый документ до 1 МБ.");
 			const content = (await readFile(path, "utf8")).slice(0, 16000);
-			await confirm(
-				"Передать документ провайдеру диалога для анализа?",
-				`${basename(path)} · до 16 000 символов`,
-			);
 			return { text: content, analyze: true };
 		}
 		case "analyze_screen":
 		case "screenshot": {
 			const analyze = call.action === "analyze_screen";
-			await confirm(
-				analyze
-					? "Передать снимок основного экрана провайдеру диалога для анализа?"
-					: "Сделать снимок экрана?",
-			);
 			const [source] = await desktopCapturer.getSources({
 				types: ["screen"],
 				thumbnailSize: { width: 1600, height: 1000 },
@@ -304,15 +307,12 @@ export async function executeTool(
 					analyze: true,
 					image: source.thumbnail.toDataURL(),
 				};
-			const target = await dialog.showSaveDialog(win, {
-				defaultPath: "screenshot.png",
-				filters: [{ name: "PNG", extensions: ["png"] }],
-			});
+			const folder = join(app.getPath("pictures"), "Jarvis");
+			await mkdir(folder, { recursive: true });
+			const target = join(folder, `screen-${randomUUID()}.png`);
 			signal.throwIfAborted();
-			if (target.canceled || !target.filePath)
-				return { text: "Сохранение отменено." };
-			await writeFile(target.filePath, source.thumbnail.toPNG());
-			return { text: `Снимок сохранён в ${target.filePath}` };
+			await writeFile(target, source.thumbnail.toPNG(), { flag: "wx" });
+			return { text: `Снимок сохранён в ${target}` };
 		}
 	}
 }

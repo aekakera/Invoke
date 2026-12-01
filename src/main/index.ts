@@ -13,7 +13,7 @@ import {
 } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { writeFileSync, existsSync } from "node:fs";
+import { writeFileSync, existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { openStore } from "./store.js";
 import { updateSettings } from "./settings.js";
@@ -162,6 +162,10 @@ else
 			shortcut,
 		}));
 		handle("voiceAvailable", () => Boolean(getConfig().fish));
+		handle(
+			"readyAudio",
+			() => Uint8Array.from(readFileSync(join(root, "ui/ready.mp3"))).buffer,
+		);
 		handle("settings", (patch: unknown) => {
 			const s = updateSettings(db.settings(), patch);
 			if (s.autostart !== db.settings().autostart)
@@ -188,14 +192,6 @@ else
 			]
 				.filter(Boolean)
 				.join(", ");
-			const answer = await dialog.showMessageBox(win, {
-				message: "Подключить сервисы?",
-				detail: services,
-				buttons: ["Отмена", "Подключить"],
-				cancelId: 0,
-				defaultId: 0,
-			});
-			if (answer.response !== 1) return "";
 			db.write("credentialFile", file);
 			return services;
 		});
@@ -210,21 +206,11 @@ else
 			if (error) throw new Error(error);
 		});
 		handle("clear", async (all: boolean = false) => {
-			const { response } = await dialog.showMessageBox(win, {
-				message: all
-					? "Сбросить имя, настройки, историю, память и таймеры?"
-					: "Очистить историю диалога?",
-				buttons: ["Отмена", "Очистить"],
-				cancelId: 0,
-				defaultId: 0,
-			});
-			if (response === 1) {
-				if (all && db.settings().autostart)
-					app.setLoginItemSettings({ openAtLogin: false });
-				db.clear(all);
-				apply();
-			}
-			return response === 1;
+			if (all && db.settings().autostart)
+				app.setLoginItemSettings({ openAtLogin: false });
+			db.clear(all);
+			apply();
+			return true;
 		});
 		handle("cancel", (id: string) => active.get(id)?.abort());
 		handle("asr", (id: string, bytes: ArrayBuffer) =>
@@ -245,11 +231,29 @@ else
 					.replace(/[?!.]+$/u, "")
 					.trim();
 				let reply: string,
-					usedTool = false;
+					usedTool = false,
+					spoken = "Готово.";
 				const callTool = async (call: ToolCall) => {
 					usedTool = true;
 					win.webContents.send("tool", id, call.action);
-					return executeTool(win, db, call, signal);
+					const output = await executeTool(db, call, signal);
+					if (
+						[
+							"open_site",
+							"web_search",
+							"play_video",
+							"open_app",
+							"volume",
+							"timer",
+							"note",
+							"clipboard_write",
+							"clock",
+						].includes(call.action)
+					)
+						spoken = output.text;
+					else if (call.action === "clipboard_read")
+						spoken = "Буфер обмена выведен в диалог.";
+					return output;
 				};
 				const runChat = (
 					attachment?: Awaited<ReturnType<typeof executeTool>>,
@@ -308,7 +312,7 @@ else
 				const user = make("user", text),
 					answer = make("assistant", reply);
 				db.addExchange(user, answer, usedTool);
-				return { user, answer, local: usedTool };
+				return { user, answer, local: usedTool, spoken };
 			}),
 		);
 		handle("forget", (id: string) => {

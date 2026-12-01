@@ -1,7 +1,7 @@
 class Sampler extends AudioWorkletProcessor {
 	constructor() {
 		super();
-		this.chunk = new Float32Array(2048);
+		this.chunk = new Float32Array(512);
 		this.offset = 0;
 	}
 	process(inputs) {
@@ -11,7 +11,7 @@ class Sampler extends AudioWorkletProcessor {
 				this.chunk[this.offset++] = sample;
 				if (this.offset === this.chunk.length) {
 					this.port.postMessage(this.chunk, [this.chunk.buffer]);
-					this.chunk = new Float32Array(2048);
+					this.chunk = new Float32Array(512);
 					this.offset = 0;
 				}
 			}

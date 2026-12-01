@@ -3,6 +3,9 @@ import { parseEnv } from "node:util";
 import { join } from "node:path";
 import type { Message, Settings } from "../shared/types.js";
 import type { ToolCall, ToolResult } from "./tools.js";
+import { loadConfig } from "free-llm/router/src/config.js";
+import { catalog, loadCatalog } from "free-llm/router/src/catalog.js";
+import { runChat } from "free-llm/router/src/router.js";
 
 export function config(
 	folder: string,
@@ -25,6 +28,7 @@ export function config(
 	);
 	const custom = Boolean(env.LLM_API_KEY || env.LLM_BASE_URL);
 	return {
+		freeRouter: !custom,
 		fish: env.FISH_API_KEY || fishLine?.[1],
 		voice: env.FISH_VOICE_ID,
 		key: custom ? env.LLM_API_KEY : paired?.[1],
@@ -32,7 +36,9 @@ export function config(
 		model: env.LLM_MODEL,
 	};
 }
-type Config = ReturnType<typeof config>;
+type Config = Partial<ReturnType<typeof config>>;
+let refresh: Promise<unknown> | undefined;
+let retryRouterAt = 0;
 async function request(url: string, init: RequestInit, signal: AbortSignal) {
 	const res = await fetch(url, {
 		...init,
@@ -112,25 +118,26 @@ export async function chat(
 	tools?: { schema: unknown; run: (call: ToolCall) => Promise<ToolResult> },
 	attachment?: ToolResult,
 ): Promise<string> {
-	if (!c.base || !c.key)
+	if (!c.freeRouter && (!c.base || !c.key))
 		throw new Error(
 			"Для диалога заполните LLM_BASE_URL и LLM_API_KEY или поместите api.txt в папку настроек.",
 		);
-	const base = new URL(c.base);
+	const base = c.base ? new URL(c.base) : undefined;
 	if (
-		base.protocol !== "https:" ||
-		base.username ||
-		base.password ||
-		base.search ||
-		base.hash
+		base &&
+		(base.protocol !== "https:" ||
+			base.username ||
+			base.password ||
+			base.search ||
+			base.hash)
 	)
 		throw new Error("Для API нужен HTTPS-адрес.");
 	const headers = {
 		Authorization: `Bearer ${c.key}`,
 		"Content-Type": "application/json",
 	};
-	let model = settings.model || c.model || models.get(base.href);
-	if (!model) {
+	let model = settings.model || c.model || (base && models.get(base.href));
+	if (!model && !c.freeRouter && base) {
 		const catalogue = await request(
 			`${base.href.replace(/\/$/, "")}/models`,
 			{ headers },
@@ -155,57 +162,130 @@ export async function chat(
 	const messages = [
 		{
 			role: "system",
-			content: `Твоё текущее имя ${JSON.stringify(settings.name)}. Ты спокойный и внимательный персональный помощник. Отвечай кратко на языке пользователя. Используй desktop_action для системных команд. Не утверждай, что выполнил действие без результата инструмента. Сохранённые пользователем факты: ${JSON.stringify(memories)}`,
+			content: `Твоё имя ${JSON.stringify(settings.name)}. Строгий деловой тон. Отвечай сразу по существу на языке пользователя, обычно одним-двумя предложениями. Без приветствий, смайликов, эмодзи и вводных фраз. Детали — по запросу. Используй desktop_action для системных команд. Для видео на YouTube вызывай play_video с поисковой фразой. Не утверждай, что выполнил действие без результата инструмента. Сохранённые факты: ${JSON.stringify(memories)}`,
 		},
 		...history.map((m) => ({ role: m.role, content: m.text })),
 		{ role: "user", content },
 	];
-	const res = await request(
-		`${base.href.replace(/\/$/, "")}/chat/completions`,
-		{
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${c.key}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify({
-				model,
-				stream: true,
-				messages,
-				tools: tools ? [tools.schema] : undefined,
-			}),
-		},
-		signal,
-	);
-	if (!res.body) throw new Error("Пустой ответ модели.");
-	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-	let buffer = "",
-		result = "",
+	let result = "",
 		actionName = "",
 		actionArguments = "";
-	while (true) {
-		const { value = "", done } = await reader.read();
-		buffer += value;
-		const lines = buffer.split("\n");
-		buffer = done ? "" : (lines.pop() ?? "");
-		for (const line of lines) {
-			if (!line.startsWith("data:")) continue;
-			const payload = line.slice(5).trim();
-			if (!payload || payload === "[DONE]") continue;
-			const update = JSON.parse(payload).choices?.[0]?.delta;
-			for (const call of update?.tool_calls || []) {
-				if (call.index === 0) {
-					actionName += call.function?.name || "";
-					actionArguments += call.function?.arguments || "";
+	if (c.freeRouter) {
+		if (Date.now() < retryRouterAt && c.key && c.base)
+			return chat(
+				{ ...c, freeRouter: false },
+				settings,
+				history,
+				memories,
+				text,
+				signal,
+				delta,
+				tools,
+				attachment,
+			);
+		const cfg = {
+			...loadConfig(),
+			max_attempts: 2,
+			first_token_timeout_s: 4,
+			request_timeout_s: 18,
+			log_requests: false,
+		};
+		refresh ??= loadCatalog(cfg).catch(() => undefined);
+		if (!catalog()) await refresh;
+		try {
+			for await (const event of runChat(
+				cfg,
+				{
+					model:
+						settings.model || (attachment?.image ? "auto:vision" : "auto:fast"),
+					messages,
+					stream: true,
+					tools: tools ? [tools.schema] : undefined,
+					max_tokens: 512,
+				},
+				{
+					signal: AbortSignal.any([signal, AbortSignal.timeout(14000)]),
+					stream: true,
+				},
+			)) {
+				if (event.t === "text" && event.v) {
+					result += event.v;
+					delta(result);
+				}
+				if (event.i === 0 && event.t === "tool_start")
+					actionName = event.name || "";
+				if (event.i === 0 && event.t === "tool_args")
+					actionArguments += event.v || "";
+			}
+			signal.throwIfAborted();
+			if (!result.trim() && !actionName)
+				throw new Error("Пустой ответ Free-LLM.");
+		} catch {
+			signal.throwIfAborted();
+			if (!result && !actionName && c.base && c.key) {
+				retryRouterAt = Date.now() + 60000;
+				return chat(
+					{ ...c, freeRouter: false },
+					settings,
+					history,
+					memories,
+					text,
+					signal,
+					delta,
+					tools,
+					attachment,
+				);
+			}
+			throw new Error(
+				"Free-LLM не завершил ответ. Проверьте доступность провайдеров маршрутизатора.",
+			);
+		}
+	} else {
+		if (!base) throw new Error("Не задан LLM_BASE_URL.");
+		const res = await request(
+			`${base.href.replace(/\/$/, "")}/chat/completions`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${c.key}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({
+					model,
+					stream: true,
+					messages,
+					tools: tools ? [tools.schema] : undefined,
+				}),
+			},
+			signal,
+		);
+		if (!res.body) throw new Error("Пустой ответ модели.");
+		const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+		let buffer = "";
+		while (true) {
+			const { value = "", done } = await reader.read();
+			buffer += value;
+			const lines = buffer.split("\n");
+			buffer = done ? "" : (lines.pop() ?? "");
+			for (const line of lines) {
+				if (!line.startsWith("data:")) continue;
+				const payload = line.slice(5).trim();
+				if (!payload || payload === "[DONE]") continue;
+				const update = JSON.parse(payload).choices?.[0]?.delta;
+				for (const call of update?.tool_calls || []) {
+					if (call.index === 0) {
+						actionName += call.function?.name || "";
+						actionArguments += call.function?.arguments || "";
+					}
+				}
+				const part = update?.content;
+				if (typeof part === "string") {
+					result += part;
+					delta(result);
 				}
 			}
-			const part = update?.content;
-			if (typeof part === "string") {
-				result += part;
-				delta(result);
-			}
+			if (done) break;
 		}
-		if (done) break;
 	}
 	if (actionName === "desktop_action" && tools) {
 		const output = await tools.run(JSON.parse(actionArguments));
