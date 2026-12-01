@@ -1,0 +1,274 @@
+:root {
+	color-scheme: dark;
+	font:
+		13px / 1.45 "IBM Plex Mono",
+		Consolas,
+		monospace;
+	color: #e5e5e5;
+	background: #080808;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+body {
+	margin: 0;
+	border: 1px solid #333;
+	border-radius: 12px;
+	height: 100dvh;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+}
+
+button,
+input,
+textarea,
+select {
+	font: inherit;
+	color: inherit;
+}
+
+button {
+	background: #141414;
+	border: 1px solid #353535;
+	border-radius: 5px;
+	padding: 7px 12px;
+	cursor: pointer;
+}
+
+header {
+	height: 48px;
+	flex-shrink: 0;
+	display: flex;
+	align-items: center;
+	padding: 0 12px 0 17px;
+	border-bottom: 1px solid #262626;
+	gap: 8px;
+	-webkit-app-region: drag;
+}
+
+header strong {
+	flex: 1;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	letter-spacing: 0.08em;
+}
+
+header button,
+footer button {
+	-webkit-app-region: no-drag;
+	background: none;
+	border: 0;
+	padding: 4px 8px;
+	font-size: 16px;
+}
+
+.mark {
+	font-size: 20px;
+}
+
+main {
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+	flex: 1;
+}
+
+.scope {
+	flex: 1;
+	position: relative;
+	min-height: 80px;
+	margin: 6px 12px 0;
+}
+
+.scope canvas {
+	width: 100%;
+	height: 100%;
+	display: block;
+}
+
+.readout {
+	margin: 0 18px 12px;
+}
+
+.readout p {
+	margin: 4px 0;
+	max-height: 4.5em;
+	overflow: auto;
+	overflow-wrap: anywhere;
+}
+
+.actions {
+	display: flex;
+	gap: 8px;
+	margin: 0 18px 16px;
+}
+
+.primary,
+#talk {
+	background: #dededb;
+	color: #111;
+	border-color: #dededb;
+}
+
+.primary:hover,
+#talk:hover {
+	background: #fff;
+}
+
+footer {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	border-top: 1px solid #262626;
+	padding: 5px 16px;
+	color: #999;
+	font-size: 11px;
+}
+
+footer button {
+	font-size: 11px;
+	padding-left: 0;
+}
+
+section {
+	overflow: auto;
+	min-height: 0;
+	flex: 1;
+	padding: 0 18px 18px;
+	scrollbar-width: thin;
+}
+
+.bar {
+	position: sticky;
+	top: 0;
+	background: #080808;
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 15px 0;
+	z-index: 1;
+}
+
+.bar button {
+	font-size: 11px;
+}
+
+h1 {
+	font-size: 19px;
+	margin: 0;
+}
+
+h2 {
+	font-size: 14px;
+	margin-top: 22px;
+}
+
+form {
+	display: grid;
+	gap: 12px;
+}
+
+label {
+	display: grid;
+	gap: 4px;
+	color: #bbb;
+	font-size: 12px;
+}
+
+input,
+textarea,
+select {
+	background: #141414;
+	border: 1px solid #353535;
+	border-radius: 4px;
+	padding: 8px;
+	min-width: 0;
+	width: 100%;
+}
+
+input[type="range"],
+input[type="checkbox"] {
+	accent-color: #ddd;
+}
+
+.check {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+}
+
+.check input {
+	width: auto;
+}
+
+.hint,
+#prefError {
+	color: #aaa;
+	font-size: 11px;
+	margin: 0;
+}
+
+.hint {
+	border-left: 2px solid #555;
+	padding-left: 8px;
+}
+
+article {
+	padding: 10px 0;
+	border-bottom: 1px solid #262626;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+#compose {
+	margin: 16px 0;
+}
+
+#clear {
+	font-size: 11px;
+}
+
+[hidden] {
+	display: none;
+}
+
+button:hover {
+	background: #292929;
+}
+
+button:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible {
+	outline: 2px solid #ddd;
+	outline-offset: 2px;
+}
+
+button:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+
+article small {
+	display: block;
+	color: #999;
+	margin-bottom: 3px;
+}
+
+.readout small {
+	letter-spacing: 0.18em;
+	color: #999;
+	font-size: 10px;
+}
+
+.actions button {
+	flex: 1;
+}
+
+#memories button {
+	float: right;
+}

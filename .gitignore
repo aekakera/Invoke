@@ -1,0 +1,11 @@
+api.txt
+.env
+.env.*
+!.env.example
+node_modules/
+.corepack/
+.pnpm-store/
+.local/
+dist/
+release/
+*.log

@@ -1,0 +1,65 @@
+import { DEFAULT_NAME, cleanName } from "../shared/identity.js";
+import type { Settings } from "../shared/types.js";
+
+export const defaults: Settings = {
+	name: DEFAULT_NAME,
+	wakeAlias: "",
+	wakeEnabled: false,
+	muted: false,
+	speak: true,
+	dnd: false,
+	alwaysOnTop: true,
+	autostart: false,
+	notifications: true,
+	memoryEnabled: true,
+	microphone: "",
+	output: "",
+	voiceId: "",
+	speed: 0.96,
+	sensitivity: 1,
+	size: "regular",
+	model: "",
+	roots: [],
+};
+
+const switches = [
+	"wakeEnabled",
+	"muted",
+	"speak",
+	"dnd",
+	"alwaysOnTop",
+	"autostart",
+	"notifications",
+	"memoryEnabled",
+] as const;
+const strings = ["microphone", "output", "voiceId", "model"] as const;
+
+export function updateSettings(previous: Settings, patch: unknown): Settings {
+	if (!patch || typeof patch !== "object") return previous;
+	const input = patch as Record<string, unknown>;
+	const next = { ...previous };
+	if ("name" in input) next.name = cleanName(input.name);
+	if ("wakeAlias" in input)
+		next.wakeAlias = input.wakeAlias === "" ? "" : cleanName(input.wakeAlias);
+	for (const field of switches)
+		if (typeof input[field] === "boolean") next[field] = input[field];
+	for (const field of strings)
+		if (typeof input[field] === "string")
+			next[field] = input[field].trim().slice(0, 256);
+	if (next.voiceId && !/^[a-f0-9]{32}$/i.test(next.voiceId))
+		throw new Error("Укажите 32-символьный Voice ID из Fish Audio.");
+	if (typeof input.speed === "number" && Number.isFinite(input.speed))
+		next.speed = Math.min(1.5, Math.max(0.7, input.speed));
+	if (
+		typeof input.sensitivity === "number" &&
+		Number.isFinite(input.sensitivity)
+	)
+		next.sensitivity = Math.min(2.5, Math.max(0.5, input.sensitivity));
+	if (
+		input.size === "compact" ||
+		input.size === "regular" ||
+		input.size === "large"
+	)
+		next.size = input.size;
+	return next;
+}

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>JARVIS</title><link rel="stylesheet" href="style.css"></head>
+<body><header><span class="mark" aria-hidden="true">◉</span><strong id="title">JARVIS</strong>
+<button type="button" id="options" title="Настройки" aria-label="Настройки">⚙</button><button type="button" id="hide" title="Свернуть в трей" aria-label="Свернуть в трей">−</button></header>
+<main id="home"><div class="scope"><canvas aria-label="Анимированная ASCII-сфера"></canvas></div>
+<div class="readout"><small id="state">IDLE</small><p id="status" role="status">Готов к работе</p></div>
+<div class="actions"><button type="button" id="talk">Говорить</button><button type="button" id="chat">Диалог ↗</button></div>
+<footer><button type="button" id="mute">Микрофон</button><span id="activity">выключен</span></footer></main>
+<section id="settings" hidden><div class="bar"><h1>Настройки</h1><button type="button" class="back">Назад</button><button class="primary" type="submit" form="prefs">Сохранить</button></div>
+<p id="prefError" role="alert"></p><form id="prefs"><label>Имя ассистента<input name="name" required maxlength="64" autocomplete="off"></label>
+<label>Вариант произношения<input name="wakeAlias" placeholder="Например, Нова для NOVA" autocomplete="off"></label>
+<label class="check"><input name="wakeEnabled" type="checkbox">Активация по имени</label>
+<p class="hint">В этом режиме речевые фрагменты с микрофона отправляются в Fish Audio для распознавания обращения. Аудио хранится в оперативной памяти.</p>
+<label class="check"><input name="speak" type="checkbox">Озвучивать ответы через Fish Audio</label>
+<label>Голос Fish Audio · Voice ID<input name="voiceId" placeholder="Adrian · Fish Official"></label>
+<label>Скорость речи<input name="speed" type="range" min="0.7" max="1.5" step="0.01"></label>
+<label>Микрофон<select name="microphone"></select></label><label>Выход звука<select name="output"></select></label>
+<label>Чувствительность сферы<input name="sensitivity" type="range" min="0.5" max="2.5" step="0.1"></label>
+<label>Размер окна<select name="size"><option value="compact">Маленький</option><option value="regular">Обычный</option><option value="large">Большой</option></select></label>
+<label class="check"><input name="alwaysOnTop" type="checkbox">Поверх окон</label><label class="check"><input name="autostart" type="checkbox">Запуск с Windows</label><label class="check"><input name="dnd" type="checkbox">Не беспокоить</label>
+<label class="check"><input name="notifications" type="checkbox">Уведомления о таймерах</label>
+<label class="check"><input name="memoryEnabled" type="checkbox">Передавать сохранённые факты модели диалога</label>
+<label>Модель диалога<input name="model" placeholder="Автоматически"></label><button type="button" id="connect">Подключить api.txt…</button><button type="button" id="config">Папка настроек API ↗</button>
+</form>
+<h2>Память</h2><div id="memories"></div><p><button type="button" id="reset">Сбросить локальные данные</button></p></section>
+<section id="dialog" hidden><div class="bar"><h1>Диалог</h1><button type="button" class="back">Назад</button></div>
+<div id="history"></div><form id="compose"><label for="message">Сообщение</label><textarea id="message" rows="2" maxlength="8000" required></textarea><button type="submit" class="primary">Отправить ↵</button></form><button type="button" id="clear">Очистить историю</button></section>
+<script type="module" src="app.js"></script></body></html>
