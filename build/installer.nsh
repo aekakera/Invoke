@@ -11,5 +11,6 @@
 
 !macro customInit
   !insertmacro closeInstalledAssistant "${APP_EXECUTABLE_FILENAME}"
+  !insertmacro closeInstalledAssistant "Assistant.exe"
   !insertmacro closeInstalledAssistant "Jarvis ASCII.exe"
 !macroend

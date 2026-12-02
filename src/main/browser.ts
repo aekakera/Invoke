@@ -10,6 +10,7 @@ import {
 } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { productName } from "../shared/brand.js";
 import type { ToolCall, ToolResult } from "./harness.js";
 
 export type BrowserAction = Extract<ToolCall["action"], `browser_${string}`>;
@@ -315,7 +316,7 @@ export class AssistantBrowser {
 			browser.contents.isDestroyed() ||
 			!webUrl(browser.contents.getURL())
 		)
-			throw new Error("Сначала откройте страницу в браузере Assistant.");
+			throw new Error(`Сначала откройте страницу в браузере ${productName}.`);
 		return browser;
 	}
 
@@ -348,7 +349,7 @@ export class AssistantBrowser {
 			callback(false),
 		);
 		const window = new BrowserWindow({
-			title: "Assistant · Браузер",
+			title: `${productName} · Браузер`,
 			icon: this.icon,
 			width: 1060,
 			height: 760,

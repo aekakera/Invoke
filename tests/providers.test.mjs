@@ -2,12 +2,33 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { chat, speak, transcript, config } from "../dist/main/providers.js";
 import { defaults } from "../dist/main/settings.js";
+import { cloudRuBase, gigaChat4 } from "../dist/shared/cloudru.js";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 const signal = new AbortController().signal;
 const options = { history: [], facts: [], delta: () => {} };
 const direct = { base: "https://example.test", key: "test", model: "test" };
+test("Cloud.ru uses the selected GigaChat 4 endpoint and a scoped key for GigaASR", async (t) => {
+	const c = { base: cloudRuBase, key: "cloud-test", fish: "fish-test" };
+	const speech = { ...defaults, asrProvider: "cloudru" };
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		assert.equal(init.headers.Authorization, "Bearer cloud-test");
+		if (url === `${cloudRuBase}/audio/transcriptions`) {
+			assert.equal(init.body.get("model"), "GigaChat/GigaASR");
+			assert.equal(init.body.get("file").type, "audio/wav");
+			assert.equal(init.body.get("language"), "ru");
+			assert.equal(init.body.get("response_format"), "text");
+			return new Response("Инвок, привет!");
+		}
+		assert.equal(url, `${cloudRuBase}/chat/completions`);
+		assert.equal(JSON.parse(init.body).model, gigaChat4);
+		return Response.json({ choices: [{ message: { content: "Готов." }, finish_reason: "stop" }] });
+	});
+	assert.deepEqual(await chat(c, defaults, "Привет", signal, options), { kind: "text", text: "Готов." });
+	assert.equal(await transcript(c, new ArrayBuffer(16), signal, speech), "Инвок, привет!");
+	await assert.rejects(transcript(direct, new ArrayBuffer(16), signal, speech), /ключ Cloud.ru/u);
+});
 test("Fish returns clean speech for wake detection, including legacy tagged output", async (t) => {
 	t.mock.method(globalThis, "fetch", async (_, init) => {
 		assert.equal(init.headers.model, "transcribe-2-pro");

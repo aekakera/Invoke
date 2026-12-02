@@ -1,8 +1,8 @@
 {
-  "name": "jarvis-ascii",
-  "productName": "Assistant",
-  "version": "1.8.0",
-  "description": "A desktop voice assistant with a procedural ASCII avatar",
+  "name": "invoke",
+  "productName": "Invoke",
+  "version": "1.9.0",
+  "description": "Голосовой ассистент для Windows",
   "private": true,
   "type": "module",
   "main": "dist/main/index.js",
@@ -41,10 +41,10 @@
     },
     "nsis": {
       "include": "build/installer.nsh",
-      "artifactName": "Assistant-Setup-${version}.${ext}"
+      "artifactName": "Invoke-Setup-${version}.${ext}"
     }
   },
-  "author": "Jarvis ASCII contributors",
+  "author": "Invoke contributors",
   "dependencies": {
     "@napi-rs/canvas": "1.2.1",
     "free-llm": "https://codeload.github.com/nejib1/Free-LLM/tar.gz/fa7828953ba6a4f048a618d803ed362f8d49a0e0",

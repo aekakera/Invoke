@@ -1,21 +1,20 @@
 import { animate } from "./orb.js";
 import { createSession, errorText } from "./session.js";
+import { cloudRuBase, gigaChat4 } from "../dist/shared/cloudru.js";
+import { productName } from "../dist/shared/brand.js";
 
 const $ = (id) => document.getElementById(id);
 const api = window.desktop;
 const providers = {
 	groq: { base: "https://api.groq.com/openai/v1", model: "qwen/qwen3.8-27b" },
 	cerebras: { base: "https://api.cerebras.ai/v1", model: "qwen-3.8-27b" },
-	cloudru: {
-		base: "https://foundation-models.api.cloud.ru/v1",
-		model: "ai-sage/GigaChat3-10B-A1.8B",
-	},
+	cloudru: { base: cloudRuBase, model: gigaChat4 },
 };
 const initial = await api.initial().catch(() => null);
 if (!initial) {
 	$("state").textContent = "Профиль недоступен";
 	$("status").textContent =
-		"Не удалось открыть приложение. Перезапусти Assistant из трея.";
+		"Не удалось открыть профиль. Перезапусти Invoke из трея.";
 	document.body.dataset.state = "ERROR";
 	$("talk").disabled =
 		$("chat").disabled =
@@ -70,8 +69,8 @@ function initialize() {
 		changed(next) {
 			state = next;
 			document.body.dataset.visible = next.visible ? "on" : "off";
-			if ($("title").textContent !== next.settings.name)
-				$("title").textContent = next.settings.name;
+			const alias = next.settings.name === productName ? "" : next.settings.name;
+			if ($("title").textContent !== alias) $("title").textContent = alias;
 			if (!frame) frame = requestAnimationFrame(render);
 			orb.refresh();
 		},
@@ -328,6 +327,14 @@ function initialize() {
 			: reusesKey
 				? "Ключ для этого адреса подключён."
 				: "Для этого адреса нужен свой ключ API.";
+		showRecognition();
+	}
+	function showRecognition() {
+		$("asrStatus").textContent = fields.asrProvider.value === "cloudru"
+			? connection.gigaAsr
+				? "GigaASR использует лимит ключа Cloud.ru."
+				: "Для GigaASR подключи Cloud.ru на вкладке API."
+			: "Fish Audio Transcribe 2 Pro";
 	}
 	function setConnection(next, reset = false) {
 		connection = next;
@@ -600,6 +607,7 @@ function initialize() {
 		fields.apiKey.value = "";
 		showProvider();
 	};
+	fields.asrProvider.onchange = showRecognition;
 	form.onsubmit = async (event) => {
 		event.preventDefault();
 		const invalid = form.querySelector("input:invalid, select:invalid");
@@ -629,14 +637,9 @@ function initialize() {
 				useFileFish: fields.useFileFish.checked,
 			});
 			fields.apiKey.value = fields.fishKey.value = "";
-			session.settings(next);
+			connection = await api.connection().catch(() => connection);
+			session.settings(next, connection.fish);
 			select(previousView);
-			void api
-				.connection()
-				.then((summary) => {
-					connection = summary;
-				})
-				.catch(() => {});
 		} catch (error) {
 			notify(errorText(error), true);
 		} finally {
@@ -655,7 +658,7 @@ function initialize() {
 			const result = await api.connect();
 			if (result) {
 				setConnection(await api.connection(), !providerTouched);
-				session.reconnect(await api.voiceAvailable());
+				session.reconnect(connection.fish);
 				notify(`Подключено · ${result}`);
 			}
 		} catch (error) {

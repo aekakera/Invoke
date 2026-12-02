@@ -15,6 +15,7 @@ export const defaults: Settings = {
 	historyEnabled: true,
 	autoMove: true,
 	microphone: "",
+	asrProvider: "fish",
 	output: "",
 	voiceId: "",
 	speed: 0.96,
@@ -60,6 +61,8 @@ export function updateSettings(previous: Settings, patch: unknown): Settings {
 		input.modelMode === "cloud"
 	)
 		next.modelMode = input.modelMode;
+	if (input.asrProvider === "fish" || input.asrProvider === "cloudru")
+		next.asrProvider = input.asrProvider;
 	if (next.voiceId && !/^[a-f0-9]{32}$/i.test(next.voiceId))
 		throw new Error("Укажите 32-символьный Voice ID из Fish Audio.");
 	if (typeof input.speed === "number" && Number.isFinite(input.speed))

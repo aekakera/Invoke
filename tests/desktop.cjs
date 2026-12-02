@@ -27,7 +27,7 @@ process.env.LLM_API_KEY = "test-fixture";
 process.env.LLM_MODEL = "fixture";
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const phrases = [
-	"Hey Jarvis, what is your name?",
+	"Hey Invoke, what is your name?",
 	"<|speaker:0|> [curious] Maxa!",
 	"Привет, кд.чд...",
 	"Что я только что сказал?",
@@ -187,7 +187,7 @@ async function checkReaderAndBrowser(ask, js) {
 		assert.match(agent.answer.text, /8251/u);
 		assert.ok(agent.answer.text.includes(`${url}details`));
 		const browser = BrowserWindow.getAllWindows().find((window) =>
-			window.getTitle().includes("Assistant · Браузер"),
+			window.getTitle().includes("Invoke · Браузер"),
 		);
 		assert.ok(browser);
 		assert.equal(
@@ -230,13 +230,13 @@ async function checkReaderAndBrowser(ask, js) {
 	} finally {
 		dialog.showOpenDialog = originalPicker;
 		for (const window of BrowserWindow.getAllWindows())
-			if (window.getTitle().includes("Assistant · Браузер")) window.destroy();
+			if (window.getTitle().includes("Invoke · Браузер")) window.destroy();
 		server.closeAllConnections();
 		await new Promise((resolve) => server.close(resolve));
 	}
 }
 async function checkWindowActions(ask) {
-	const title = `Jarvis QA ${process.pid}`;
+	const title = `Invoke QA ${process.pid}`;
 	const script = `
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -Name Fixture -Namespace QA -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr hwnd,int cmd);'
@@ -322,8 +322,8 @@ async function main() {
 			await js("Boolean(document.getElementById('options')?.onclick)"),
 	);
 	await sleep(350);
-	assert.equal(app.getName(), "Assistant");
-	assert.equal(win.getTitle(), "Assistant");
+	assert.equal(app.getName(), "Invoke");
+	assert.equal(win.getTitle(), "Invoke");
 	const capture = async (file) =>
 		fs.writeFileSync(file, (await win.webContents.capturePage()).toPNG());
 	assert.ok(
@@ -509,7 +509,7 @@ async function main() {
 	win.webContents.reload();
 	await until(() =>
 		js(
-			"document.title==='Assistant' && document.getElementById('title').textContent==='Maksa' && Boolean(document.getElementById('chat')?.onclick)",
+			"document.title==='Invoke' && document.getElementById('title').textContent==='Maksa' && Boolean(document.getElementById('chat')?.onclick)",
 		),
 	);
 	await js("document.getElementById('chat').click()");
@@ -584,6 +584,12 @@ async function main() {
 	}
 	await js("document.getElementById('chat').click()");
 	await sleep(250);
+	const frost = () => js(`(() => {
+		const style = getComputedStyle(document.querySelector('.scene-frost'));
+		return [style.opacity, style.backgroundColor, style.backdropFilter];
+	})()`);
+	const dialogFrost = await frost();
+	assert.equal(dialogFrost[0], "1");
 	await capture(path.join(docs, "dialog.png"));
 	await js("document.querySelector('#dialog .back').click()");
 	offline = true;
@@ -612,6 +618,7 @@ async function main() {
 	);
 	await js("document.getElementById('options').click()");
 	await sleep(250);
+	assert.deepEqual(await frost(), dialogFrost);
 	assert.ok(
 		await js(`(() => {
 		const style = getComputedStyle(document.querySelector('.scene-frost'));
@@ -709,7 +716,7 @@ async function main() {
 	);
 	const metrics = app.getAppMetrics();
 	console.log(
-		"PASS Electron: Assistant identity, protected API settings, composer growth, frosted settings, wake from tray, speech during recognition, conversation recall, persistence and timer.",
+		"PASS Electron: Invoke identity, protected API settings, composer growth, frosted settings, wake from tray, speech during recognition, conversation recall, persistence and timer.",
 	);
 	console.log(
 		"RSS MiB",

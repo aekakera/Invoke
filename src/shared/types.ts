@@ -24,6 +24,7 @@ export interface Settings {
 	historyEnabled: boolean;
 	autoMove: boolean;
 	microphone: string;
+	asrProvider: "fish" | "cloudru";
 	output: string;
 	voiceId: string;
 	speed: number;

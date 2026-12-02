@@ -266,7 +266,7 @@ export async function executeTool(
 					image: `data:image/jpeg;base64,${source.thumbnail.toJPEG(88).toString("base64")}`,
 					source: { kind: "screen", title: "Снимок монитора" },
 				};
-			const folder = join(app.getPath("pictures"), "Jarvis");
+			const folder = join(app.getPath("pictures"), app.getName());
 			await mkdir(folder, { recursive: true });
 			const target = join(folder, `screen-${randomUUID()}.png`);
 			signal.throwIfAborted();

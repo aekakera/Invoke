@@ -1,4 +1,6 @@
-export const DEFAULT_NAME = "JARVIS";
+import { productName } from "./brand.js";
+
+export const DEFAULT_NAME = productName;
 export const MAX_NAME_LENGTH = 32;
 
 export function cleanName(value: unknown): string {
@@ -67,6 +69,8 @@ function pronunciation(word: string) {
 
 export function wakeNames(name: string, alias: string): string[] {
 	const names = [name, alias].filter(Boolean);
+	if (["invoke", "инвок", "инвоук"].includes(fold(name)))
+		names.push(productName, "Инвок", "Инвоук");
 	if (names.some((value) => ["maksa", "maxa"].includes(pronunciation(value))))
 		names.push("Макса", "Maxa", "Макс", "Max");
 	const defaultVariants = ["jarvis", "джарвис"];

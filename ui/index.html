@@ -4,7 +4,7 @@
 	<meta charset="UTF-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
-	<title>Assistant</title>
+	<title>Invoke</title>
 	<link rel="icon" href="assistant.png" type="image/png">
 	<link rel="stylesheet" href="style.css">
 </head>
@@ -23,8 +23,8 @@
 	<div class="reflections" aria-hidden="true"><i id="pointerGlow"></i><i id="clickWave"></i></div>
 	<header class="titlebar">
 		<span class="mark" aria-hidden="true"></span>
-		<strong>Assistant</strong>
-		<span id="title" class="assistant-name">JARVIS</span>
+		<strong>Invoke</strong>
+		<span id="title" class="assistant-name"></span>
 		<button class="icon subtle" type="button" id="options" aria-controls="settings" aria-expanded="false" title="Настройки" aria-label="Настройки">⚙</button>
 		<button class="icon subtle" type="button" id="hide" title="Свернуть в трей" aria-label="Свернуть в трей">−</button>
 	</header>
@@ -116,7 +116,7 @@
 							<option value="auto">Из файла или окружения</option>
 							<option value="groq">GroqCloud</option>
 							<option value="cerebras">Cerebras</option>
-							<option value="cloudru">Cloud.ru</option>
+							<option value="cloudru">Cloud.ru · GigaChat 4</option>
 							<option value="custom">Другой OpenAI-совместимый API</option>
 						</select></label>
 						<p class="hint connection-status" id="llmStatus" role="status"></p>
@@ -146,7 +146,11 @@
 				</fieldset>
 				<fieldset>
 					<legend>Речь и звук</legend>
-					<p class="hint">Речь распознаёт Fish Audio Transcribe 2 Pro.</p>
+					<label>Распознавание речи <select name="asrProvider" aria-describedby="asrStatus">
+						<option value="fish">Fish Audio</option>
+						<option value="cloudru">Cloud.ru · GigaASR</option>
+					</select></label>
+					<p class="hint" id="asrStatus"></p>
 					<label class="check"><span>Озвучивать ответы</span><input name="speak" type="checkbox"></label>
 					<div class="device-fields">
 						<label>Микрофон <select name="microphone"></select></label>

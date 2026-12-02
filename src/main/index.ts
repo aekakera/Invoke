@@ -11,10 +11,11 @@ import {
 	shell,
 	Tray,
 } from "electron";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { productName } from "../shared/brand.js";
 import {
 	apiSummary,
 	updateProtectedApis,
@@ -29,6 +30,7 @@ import { LocalModel } from "./local-model.js";
 import {
 	config,
 	prepareModel,
+	recognitionAvailable,
 	speak,
 	transcript,
 	type Config,
@@ -39,7 +41,7 @@ import { openStore } from "./store.js";
 import { executeTool } from "./tools.js";
 import { WidgetWindow, widgetBounds } from "./widget-window.js";
 
-const productName = "Assistant";
+// Keep the Windows identity shared with earlier installers.
 const appId = "io.jarvisascii.desktop";
 
 function start() {
@@ -50,12 +52,17 @@ function start() {
 	const journal = new Journal(folder);
 	const jobs = new Jobs(journal);
 	const db = openStore(join(folder, "assistant.sqlite"));
-	const localFolder = join(
-		process.env.LOCALAPPDATA || app.getPath("appData"),
-		productName,
-		"local-model",
-	);
-	const localModel = new LocalModel(localFolder);
+	const localData = process.env.LOCALAPPDATA || app.getPath("appData");
+	let localFolder = join(localData, productName, "local-model");
+	let localModel = new LocalModel(localFolder);
+	if (!localModel.available) {
+		const previousFolder = join(localData, "Assistant", "local-model");
+		const previousModel = new LocalModel(previousFolder);
+		if (previousModel.available) {
+			localFolder = previousFolder;
+			localModel = previousModel;
+		}
+	}
 	const icon = nativeImage.createFromPath(join(root, "ui/assistant-small.png"));
 	const appDetails = {
 		appId,
@@ -96,9 +103,9 @@ function start() {
 		}
 		return cached;
 	};
-	const hasVoice = () => {
+	const canRecognize = () => {
 		try {
-			return Boolean(getConfig().fish);
+			return recognitionAvailable(getConfig(), settings.asrProvider);
 		} catch {
 			journal.write("config.unavailable");
 			return false;
@@ -266,23 +273,26 @@ function start() {
 	}
 	const audioCache = new Map<string, ArrayBuffer>();
 	const fileChoices = new Map<string, string>();
-	handle("initial", () => ({
-		visible: visible(),
-		settings,
-		history: db.history(),
-		memories: db.memories(),
-		fish: hasVoice(),
-		connection: connectionStatus(),
-		shortcut,
-	}));
+	handle("initial", () => {
+		const connection = connectionStatus();
+		return {
+			visible: visible(),
+			settings,
+			history: db.history(),
+			memories: db.memories(),
+			fish: connection.fish,
+			connection,
+			shortcut,
+		};
+	});
 	handle("older", (before: string) =>
 		typeof before === "string" ? db.older(before) : [],
 	);
-	handle("voiceAvailable", hasVoice);
+	handle("voiceAvailable", canRecognize);
 	handle("connection", connectionStatus);
 	handle("attachFile", async () => {
 		const choice = await dialog.showOpenDialog(win, {
-			title: "Выберите файл для Assistant",
+			title: `Выберите файл для ${productName}`,
 			properties: ["openFile"],
 			filters: [
 				{ name: "Документы и изображения", extensions: documentExtensions },
@@ -530,9 +540,12 @@ function start() {
 
 const appData = app.getPath("appData");
 if (app.getPath("userData") === join(appData, app.getName())) {
-	const compatibleProfile = join(appData, "Jarvis ASCII");
-	mkdirSync(compatibleProfile, { recursive: true });
-	app.setPath("userData", compatibleProfile);
+	const previousProfile = join(appData, "Jarvis ASCII");
+	const profile = existsSync(join(previousProfile, "assistant.sqlite"))
+		? previousProfile
+		: join(appData, productName);
+	mkdirSync(profile, { recursive: true });
+	app.setPath("userData", profile);
 }
 app.setName(productName);
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -543,7 +556,7 @@ else
 		.catch(() => {
 			dialog.showErrorBox(
 				productName,
-				"Не удалось открыть профиль Assistant. Проверьте доступ к папке данных приложения.",
+				`Не удалось открыть профиль ${productName}. Проверьте доступ к папке данных приложения.`,
 			);
 			app.quit();
 		});

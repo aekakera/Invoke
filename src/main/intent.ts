@@ -159,7 +159,7 @@ function localCommand(command: string): ToolCall | undefined {
 	if (address) return { action: "open_site", argument: address[1] };
 	const commands: [RegExp, ToolAction, string?][] = [
 		[
-			/^открой браузер(?: assistant)?$/iu,
+			/^открой браузер(?: invoke| assistant)?$/iu,
 			"browser_open",
 			"https://duckduckgo.com/",
 		],

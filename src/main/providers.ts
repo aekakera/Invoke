@@ -1,6 +1,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { parseEnv } from "node:util";
 import { join } from "node:path";
+import { cloudRuBase, gigaChat4 } from "../shared/cloudru.js";
 import { wakeNames } from "../shared/identity.js";
 import type { Message, Settings } from "../shared/types.js";
 import {
@@ -79,16 +80,52 @@ class HttpError extends Error {
 	}
 }
 
+function isCloudRu(base?: string) {
+	return base?.replace(/\/$/u, "") === cloudRuBase;
+}
+
+export function recognitionAvailable(c: Config, provider: Settings["asrProvider"]) {
+	return provider === "cloudru" ? isCloudRu(c.base) && !!c.key : !!c.fish;
+}
+
+async function gigaTranscript(
+	c: Config,
+	bytes: ArrayBuffer,
+	signal: AbortSignal,
+) {
+	if (!isCloudRu(c.base) || !c.key)
+		throw new Error("Для GigaASR подключите ключ Cloud.ru в настройках API.");
+	const body = new FormData();
+	body.append("file", new Blob([bytes], { type: "audio/wav" }), "voice.wav");
+	body.append("model", "GigaChat/GigaASR");
+	body.append("response_format", "text");
+	body.append("language", "ru");
+	const response = await request(
+		`${cloudRuBase}/audio/transcriptions`,
+		{ method: "POST", headers: { Authorization: `Bearer ${c.key}` }, body },
+		AbortSignal.any([signal, AbortSignal.timeout(12000)]),
+	);
+	if (!response.headers.get("content-type")?.includes("application/json"))
+		return (await response.text()).trim();
+	const parsed = await response.json();
+	const text = typeof parsed === "string" ? parsed : parsed?.text;
+	if (typeof text !== "string")
+		throw new Error("GigaASR не вернул расшифровку.");
+	return text.trim();
+}
+
 export async function transcript(
 	c: Config,
 	bytes: ArrayBuffer,
 	signal: AbortSignal,
-	settings?: Pick<Settings, "name" | "wakeAlias">,
+	settings?: Pick<Settings, "name" | "wakeAlias"> &
+		Partial<Pick<Settings, "asrProvider">>,
 ) {
-	if (!c.fish)
-		throw new Error("Для распознавания нужен FISH_API_KEY в настройках API.");
 	if (!bytes.byteLength || bytes.byteLength > 16_000_000)
 		throw new Error("Некорректная длина записи.");
+	if (settings?.asrProvider === "cloudru") return gigaTranscript(c, bytes, signal);
+	if (!c.fish)
+		throw new Error("Для распознавания нужен FISH_API_KEY в настройках API.");
 	const form = new FormData();
 	form.append("audio", new Blob([bytes], { type: "audio/wav" }), "voice.wav");
 	form.append("ignore_timestamps", "true");
@@ -182,10 +219,17 @@ const models = new Map<
 >();
 let routePreference: { base: string; free: boolean; until: number } | undefined;
 const aethQwen = "Qwen-3.8-27B-uncensored";
-const preferredModel = (base: URL) =>
-	base.hostname === "aeth.hvmforum.space" && base.pathname === "/"
-		? aethQwen
-		: undefined;
+function preferredModel(base: URL) {
+	if (isCloudRu(base.href)) return gigaChat4;
+	if (base.hostname === "aeth.hvmforum.space" && base.pathname === "/")
+		return aethQwen;
+}
+
+function configuredModel(c: Config, settings: Settings) {
+	return settings.model && !settings.model.startsWith("auto:")
+		? settings.model
+		: c.model;
+}
 
 function discover(c: Config, base: URL) {
 	const cached = models.get(base.href);
@@ -289,6 +333,7 @@ export async function chat(
 					? [cloudRoutes[0], "local", ...cloudRoutes.slice(1)]
 					: cloudRoutes;
 	const errors: string[] = [];
+	const gigaChat = isCloudRu(c.base) && (configuredModel(c, settings) || gigaChat4) === gigaChat4;
 	for (const route of routes) {
 		signal.throwIfAborted();
 		options.onRoute?.(route);
@@ -312,12 +357,15 @@ export async function chat(
 			}
 		}
 		const deadline = new AbortController();
+		const waitForGigaChat = route === "api" && gigaChat;
 		const timer = setTimeout(
 			() =>
 				deadline.abort(
 					new DOMException("First response timeout", "TimeoutError"),
 				),
-			options.attachment?.image
+			waitForGigaChat
+				? 25000
+				: options.attachment?.image
 				? 32000
 				: local
 					? 11000
@@ -332,7 +380,7 @@ export async function chat(
 		const attempt = AbortSignal.any([
 			signal,
 			deadline.signal,
-			AbortSignal.timeout(options.attachment?.image ? 55000 : 32000),
+			AbortSignal.timeout(waitForGigaChat || options.attachment?.image ? 55000 : 32000),
 		]);
 		let visible = false;
 		try {
@@ -526,16 +574,14 @@ async function generate(
 			throw new Error("Подключите модель диалога в настройках API.");
 		const base = local ? new URL(local.base) : endpoint(c.base);
 		if (!base) throw new Error("Укажите адрес API.");
-		const selected =
-			local?.model ??
-			(settings.model && !settings.model.startsWith("auto:")
-				? settings.model
-				: c.model);
+		const selected = local?.model ?? configuredModel(c, settings);
 		for (let attempt = 0; ; attempt++) {
 			const model =
 				selected ||
 				(!attempt && preferredModel(base)) ||
 				(await untilAborted(discover(c, base), signal));
+			if (attachment?.image && isCloudRu(base.href) && model === gigaChat4)
+				throw new Error("GigaChat 4 работает с текстом. Для снимков выберите локальную модель со зрением.");
 			const fastQwen =
 				base.hostname === "aeth.hvmforum.space" && model === aethQwen;
 			const simpleQwen =

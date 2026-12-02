@@ -127,18 +127,22 @@ export function createSession(api, initial, events) {
 			return await api.asr(task.id, bytes);
 		} catch (error) {
 			const message = errorText(error);
-			if (/timeout|timed out/iu.test(message))
-				throw new Error("Fish Audio: время ожидания распознавания истекло.");
+			if (/timeout|timed out/iu.test(message)) {
+				const provider = state.settings.asrProvider === "cloudru" ? "GigaASR" : "Fish Audio";
+				throw new Error(`${provider}. Истекло время ожидания распознавания.`);
+			}
 			throw error;
 		}
 	}
 	async function listen(task, original, after) {
 		const signal = task.controller.signal;
 		if (state.settings.muted) throw new Error("Включи микрофон.");
-		const voice = await api.voiceAvailable();
+		const available = await api.voiceAvailable();
 		signal.throwIfAborted();
-		update({ voice });
-		if (!voice) throw new Error("Подключи Fish Audio в настройках.");
+		if (!available)
+			throw new Error(state.settings.asrProvider === "cloudru"
+				? "Подключи Cloud.ru в настройках API."
+				: "Подключи Fish Audio в настройках API.");
 		let waiting = original === "wake";
 		const names = wakeNames(state.settings.name, state.settings.wakeAlias);
 		const recorder = await openRecorder(
@@ -417,10 +421,10 @@ export function createSession(api, initial, events) {
 				detail: "Готов к работе.",
 			});
 		},
-		settings(next) {
+		settings(next, voice = state.voice) {
 			cancel();
 			resetRetry();
-			update({ settings: next, notice: "" });
+			update({ settings: next, voice, notice: "" });
 			idle();
 		},
 		reconnect(voice) {

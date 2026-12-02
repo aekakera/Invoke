@@ -125,19 +125,14 @@ a:focus-visible {
 	opacity: 0;
 	transition: opacity var(--frost) var(--ease);
 }
-body[data-panel="settings"] .scene-frost {
-	opacity: 1;
-}
-body[data-panel="dialog"] .scene-frost {
-	background: #080808bd;
-	backdrop-filter: blur(7px);
+body:is([data-panel="settings"], [data-panel="dialog"]) .scene-frost {
 	opacity: 1;
 }
 .ambient {
 	z-index: 0;
 	transition: transform var(--frost) var(--ease);
 }
-body[data-panel="settings"] .ambient {
+body:is([data-panel="settings"], [data-panel="dialog"]) .ambient {
 	transform: translate(10%, 3%);
 }
 .lattice {
@@ -323,6 +318,9 @@ body[data-panel="settings"] .ambient {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.assistant-name:empty {
+	border-left: 0;
 }
 :where(body[data-state="SPEAKING"]) .mark {
 	filter: drop-shadow(0 0 7px #ffffff58);
@@ -975,7 +973,7 @@ button:active:not(:disabled) {
 	.lattice-sweep {
 		display: none;
 	}
-	body[data-panel="settings"] .ambient {
+	body:is([data-panel="settings"], [data-panel="dialog"]) .ambient {
 		transform: none;
 	}
 }

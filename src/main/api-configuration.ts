@@ -1,5 +1,5 @@
 import { safeStorage } from "electron";
-import { endpoint, type Config } from "./providers.js";
+import { endpoint, recognitionAvailable, type Config } from "./providers.js";
 
 export interface ProtectedApis {
 	llm?: { base: string; sealed: string };
@@ -66,6 +66,7 @@ export function apiSummary(effective: Config, saved: ProtectedApis) {
 		model: effective.model ?? "",
 		key: Boolean(effective.key),
 		fish: Boolean(effective.fish),
+		gigaAsr: recognitionAvailable(effective, "cloudru"),
 		savedFish: Boolean(saved.fish),
 	};
 }

@@ -248,7 +248,7 @@ export function animate(canvas, read) {
 		ctx.fillStyle = halo;
 		ctx.fillRect(0, 0, w, h);
 		const scanning = ["THINKING", "TRANSCRIBING", "PROCESSING"].includes(state);
-		const behindSettings = panel === "settings" ? 0.18 : 0;
+		const behindPanel = panel === "home" ? 0 : 0.18;
 		const latitude = Math.sin(t * 3);
 		if (!still && (scanning || state === "SPEAKING")) {
 			const angle = t * 2 - 0.5,
@@ -302,7 +302,7 @@ export function animate(canvas, read) {
 						y * 0.24 -
 						u * 0.13 +
 						glow * 0.38 +
-						behindSettings +
+						behindPanel +
 						scan +
 						near * 0.39 +
 						rippleLight +

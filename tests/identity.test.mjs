@@ -10,6 +10,7 @@ import { openStore } from "../dist/main/store.js";
 for (const [phrase, name, alias, expected] of [
 	["Hey, Jarvis, What time is it?", "JARVIS", "", "What time is it?"],
 	["Джарвис!", "JARVIS", "", ""],
+	["Инвок, который час?", "Invoke", "", "который час?"],
 	["Эй, НОВА! Который час?", "NOVA", "Нова", "Который час?"],
 	["Нова… Открой блокнот", "Nova", "", "Открой блокнот"],
 	["Nova, привет", "Нова", "", "привет"],
