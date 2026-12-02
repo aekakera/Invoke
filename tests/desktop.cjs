@@ -624,14 +624,16 @@ async function main() {
 		assert.deepEqual(win.getBounds(), home);
 	}
 	await js("document.getElementById('chat').click()");
-	await sleep(250);
 	const frost = () =>
-		js(`(() => {
+		until(() =>
+			js(`(() => {
 		const style = getComputedStyle(document.querySelector('.scene-frost'));
-		return [style.opacity, style.backgroundColor, style.backdropFilter];
-	})()`);
+		return Number(style.opacity) > 0.999 && style.backdropFilter.startsWith('blur(')
+			&& document.getElementById('sphere').clientWidth > 0
+			&& [style.backgroundColor, style.backdropFilter];
+	})()`),
+		);
 	const dialogFrost = await frost();
-	assert.equal(dialogFrost[0], "1");
 	await capture(path.join(docs, "dialog.png"));
 	await js("document.querySelector('#dialog .back').click()");
 	offline = true;
@@ -659,14 +661,7 @@ async function main() {
 		requests.some((item) => item.text === "Проверь переключение"),
 	);
 	await js("document.getElementById('options').click()");
-	await sleep(250);
 	assert.deepEqual(await frost(), dialogFrost);
-	assert.ok(
-		await js(`(() => {
-		const style = getComputedStyle(document.querySelector('.scene-frost'));
-		return style.opacity==='1' && style.backdropFilter.startsWith('blur(') && document.getElementById('sphere').clientWidth>0;
-	})()`),
-	);
 	const draws = await js("window.draws");
 	await sleep(300);
 	assert.ok(
