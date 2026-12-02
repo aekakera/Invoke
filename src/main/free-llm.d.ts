@@ -17,5 +17,6 @@ declare module "free-llm/router/src/router.js" {
 		i?: number;
 		v?: string;
 		name?: string;
+		reason?: string;
 	}>;
 }

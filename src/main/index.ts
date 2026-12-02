@@ -6,327 +6,544 @@ import {
 	ipcMain,
 	Menu,
 	nativeImage,
-	Tray,
-	shell,
-	session,
 	Notification,
+	session,
+	shell,
+	Tray,
 } from "electron";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { writeFileSync, existsSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { openStore } from "./store.js";
-import { updateSettings } from "./settings.js";
-import { chat, config, speak, transcript } from "./providers.js";
-import type { Message } from "../shared/types.js";
+import { pathToFileURL } from "node:url";
 import {
-	executeTool,
-	localCommand,
-	toolSchema,
-	type ToolCall,
-} from "./tools.js";
+	apiSummary,
+	updateProtectedApis,
+	withProtectedApis,
+	type ProtectedApis,
+} from "./api-configuration.js";
+import { answer } from "./assistant.js";
+import { AssistantBrowser } from "./browser.js";
+import { documentExtensions, readDocument } from "./documents.js";
+import type { StepProgress, ToolResult } from "./harness.js";
+import { LocalModel } from "./local-model.js";
+import {
+	config,
+	prepareModel,
+	speak,
+	transcript,
+	type Config,
+} from "./providers.js";
+import { Journal, Jobs } from "./runtime.js";
+import { updateSettings } from "./settings.js";
+import { openStore } from "./store.js";
+import { executeTool } from "./tools.js";
+import { WidgetWindow, widgetBounds } from "./widget-window.js";
 
-if (!app.requestSingleInstanceLock()) app.quit();
-else
-	app.whenReady().then(() => {
-		app.setAppUserModelId("io.jarvisascii.desktop");
-		const root = app.getAppPath(),
-			folder = app.getPath("userData");
-		const db = openStore(join(folder, "assistant.sqlite"));
-		const project = app.isPackaged ? folder : root;
-		const getConfig = () =>
-			config(
-				folder,
-				project,
-				db.read("credentialFile", join(project, "api.txt")),
-			);
-		const page = pathToFileURL(join(root, "ui/index.html")).href;
-		const [x, y] = db.read<number[]>("position", []);
-		const win = new BrowserWindow({
-			width: 350,
-			height: 456,
-			x,
-			y,
-			show: false,
-			frame: false,
-			resizable: false,
-			backgroundColor: "#080808",
-			alwaysOnTop: db.settings().alwaysOnTop,
-			webPreferences: {
-				preload: join(root, "ui/preload.cjs"),
-				sandbox: true,
-				contextIsolation: true,
-				nodeIntegration: false,
-			},
+const productName = "Assistant";
+const appId = "io.jarvisascii.desktop";
+
+function start() {
+	app.setAppUserModelId(appId);
+	const root = app.getAppPath(),
+		folder = app.getPath("userData");
+	mkdirSync(folder, { recursive: true });
+	const journal = new Journal(folder);
+	const jobs = new Jobs(journal);
+	const db = openStore(join(folder, "assistant.sqlite"));
+	const localFolder = join(
+		process.env.LOCALAPPDATA || app.getPath("appData"),
+		productName,
+		"local-model",
+	);
+	const localModel = new LocalModel(localFolder);
+	const icon = nativeImage.createFromPath(join(root, "ui/assistant-small.png"));
+	const appDetails = {
+		appId,
+		appIconPath: app.isPackaged ? process.execPath : join(root, "build/icon.ico"),
+		relaunchDisplayName: productName,
+		relaunchCommand: app.isPackaged
+			? `"${process.execPath}"`
+			: `"${process.execPath}" "${root}"`,
+	};
+	const browser = new AssistantBrowser(root, icon, appDetails);
+	let settings = db.settings();
+	if (
+		app.isPackaged &&
+		settings.autostart &&
+		!app.getLoginItemSettings().openAtLogin
+	)
+		app.setLoginItemSettings({ openAtLogin: true });
+	let protectedApis = db.read<ProtectedApis>("protectedApis", {}) ?? {};
+	const project = app.isPackaged ? folder : root;
+	const credentialFile = () => {
+		const fallback = join(project, "api.txt");
+		const stored = db.read("credentialFile", fallback);
+		return typeof stored === "string" && stored ? stored : fallback;
+	};
+	const protectedFiles = () => [
+		credentialFile(),
+		join(folder, ".env"),
+		join(project, ".env"),
+		join(folder, "assistant.sqlite"),
+	];
+	let cached: Config | undefined,
+		cachedUntil = 0;
+	const fileConfig = () => config(folder, project, credentialFile());
+	const getConfig = () => {
+		if (!cached || Date.now() >= cachedUntil) {
+			cached = withProtectedApis(fileConfig(), protectedApis);
+			cachedUntil = Date.now() + 2500;
+		}
+		return cached;
+	};
+	const hasVoice = () => {
+		try {
+			return Boolean(getConfig().fish);
+		} catch {
+			journal.write("config.unavailable");
+			return false;
+		}
+	};
+	const connectionStatus = () => {
+		try {
+			return {
+				...apiSummary(getConfig(), protectedApis),
+				local: localModel.available,
+				vision: localModel.visionAvailable,
+			};
+		} catch {
+			return {
+				...apiSummary({}, protectedApis),
+				local: localModel.available,
+				vision: localModel.visionAvailable,
+			};
+		}
+	};
+	const warmModel = () => {
+		if (settings.modelMode === "local") return;
+		try {
+			prepareModel(getConfig(), settings);
+		} catch {
+			journal.write("config.unavailable");
+		}
+	};
+	const page = pathToFileURL(join(root, "ui/index.html")).href;
+	const win = new BrowserWindow({
+		...widgetBounds(settings.size, db.read<number[]>("position", [])),
+		show: false,
+		frame: false,
+		resizable: false,
+		title: productName,
+		icon,
+		backgroundColor: "#080808",
+		alwaysOnTop: settings.alwaysOnTop,
+		webPreferences: {
+			backgroundThrottling: false,
+			preload: join(root, "ui/preload.cjs"),
+			sandbox: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+		},
+	});
+	if (process.platform === "win32") win.setAppDetails(appDetails);
+	const placement = new WidgetWindow(
+		win,
+		(bounds) => db.write("position", [bounds.x, bounds.y]),
+		() => settings,
+	);
+	const tray = new Tray(icon.resize({ width: 24 }));
+	let quitting = false,
+		clearing = false,
+		recovery: NodeJS.Timeout | undefined;
+	let lastRecovery = -Infinity,
+		recoveryAttempts = 0,
+		recoveringBlocked = false;
+	function send(channel: string, ...args: unknown[]) {
+		if (!quitting && !win.isDestroyed() && !win.webContents.isDestroyed())
+			win.webContents.send(channel, ...args);
+	}
+	function apply() {
+		win.setAlwaysOnTop(settings.alwaysOnTop);
+		placement.apply(settings.autoMove);
+		tray.setToolTip(`${productName} · ${settings.name}`);
+	}
+	function show() {
+		if (quitting) return;
+		if (recoveringBlocked) {
+			recoveringBlocked = false;
+			recoveryAttempts = 0;
+			lastRecovery = -Infinity;
+			loadView();
+		}
+		if (win.isMinimized()) win.restore();
+		win.show();
+		win.focus();
+	}
+	function restoreView(reason: string) {
+		jobs.cancel();
+		journal.write("renderer.stopped", { reason });
+		if (quitting || recovery !== undefined) return;
+		if (performance.now() - lastRecovery > 60_000) recoveryAttempts = 0;
+		if (recoveryAttempts >= 2) {
+			recoveringBlocked = true;
+			if (Notification.isSupported())
+				new Notification({
+					title: settings.name,
+					body: "Нажми значок в трее, чтобы открыть окно заново.",
+				}).show();
+			return;
+		}
+		recoveryAttempts++;
+		lastRecovery = performance.now();
+		recovery = setTimeout(() => {
+			recovery = undefined;
+			if (!quitting && !win.isDestroyed()) loadView();
+		}, 250);
+	}
+	function loadView() {
+		void win.loadURL(page).catch(() => restoreView("load_failed"));
+	}
+	win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+	win.webContents.on("will-navigate", (event) => event.preventDefault());
+	win.webContents.on("render-process-gone", (_, details) =>
+		restoreView(details.reason),
+	);
+	win.webContents.on("did-start-loading", () => jobs.cancel());
+	session.defaultSession.setPermissionRequestHandler(
+		(wc, permission, callback, details) =>
+			callback(
+				wc === win.webContents &&
+					wc.getURL() === page &&
+					permission === "media" &&
+					"mediaTypes" in details &&
+					details.mediaTypes?.length === 1 &&
+					details.mediaTypes[0] === "audio",
+			),
+	);
+	const visible = () => win.isVisible() && !win.isMinimized();
+	const publishVisibility = () => send("visibility", visible());
+	win.on("show", publishVisibility);
+	win.on("hide", publishVisibility);
+	win.on("minimize", publishVisibility);
+	win.on("restore", publishVisibility);
+	win.on("close", (event) => {
+		if (quitting) return;
+		event.preventDefault();
+		win.hide();
+	});
+	tray.setContextMenu(
+		Menu.buildFromTemplate([
+			{ label: "Открыть", click: show },
+			{ label: "Выход", click: () => app.quit() },
+		]),
+	);
+	tray.on("click", show);
+	app.on("second-instance", show);
+	const shortcut = globalShortcut.register("CommandOrControl+Alt+Space", () => {
+		show();
+		send("shortcut");
+	});
+	const timer = setInterval(() => {
+		if (settings.dnd) return;
+		for (const reminder of db.reminders(Date.now())) {
+			if (settings.notifications && Notification.isSupported())
+				new Notification({ title: settings.name, body: reminder.text }).show();
+			send("reminder", reminder.text);
+			db.dismiss(reminder.id);
+		}
+	}, 1000);
+	function handle<A extends unknown[], R>(name: string, fn: (...args: A) => R) {
+		ipcMain.handle(name, (event, ...args) => {
+			if (
+				quitting ||
+				event.sender !== win.webContents ||
+				event.senderFrame?.parent !== null ||
+				event.senderFrame?.url !== page
+			)
+				throw new Error("Недоступно.");
+			return fn(...(args as A));
 		});
-		win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-		win.webContents.on("will-navigate", (event) => event.preventDefault());
-		session.defaultSession.setPermissionRequestHandler(
-			(wc, permission, callback, details) =>
-				callback(
-					wc === win.webContents &&
-						wc.getURL() === page &&
-						permission === "media" &&
-						"mediaTypes" in details &&
-						details.mediaTypes?.every((type) => type === "audio") === true,
-				),
-		);
-		const show = () => {
-			win.show();
-			win.focus();
-		};
-		const pixels = Buffer.alloc(16 * 16 * 4);
-		for (let y = 0; y < 16; y++)
-			for (let x = 0; x < 16; x++) {
-				const r = Math.hypot(x - 7.5, y - 7.5);
-				if (r < 7 && (r > 5 || r < 2))
-					pixels.fill(255, (y * 16 + x) * 4, (y * 16 + x + 1) * 4);
-			}
-		const tray = new Tray(
-			nativeImage.createFromBitmap(pixels, { width: 16, height: 16 }),
-		);
-		let quitting = false;
-		tray.setContextMenu(
-			Menu.buildFromTemplate([
-				{ label: "Открыть", click: show },
-				{ label: "Выход", click: () => app.quit() },
-			]),
-		);
-		tray.on("click", show);
-		app.on("before-quit", () => {
-			quitting = true;
+	}
+	const audioCache = new Map<string, ArrayBuffer>();
+	const fileChoices = new Map<string, string>();
+	handle("initial", () => ({
+		visible: visible(),
+		settings,
+		history: db.history(),
+		memories: db.memories(),
+		fish: hasVoice(),
+		connection: connectionStatus(),
+		shortcut,
+	}));
+	handle("older", (before: string) =>
+		typeof before === "string" ? db.older(before) : [],
+	);
+	handle("voiceAvailable", hasVoice);
+	handle("connection", connectionStatus);
+	handle("attachFile", async () => {
+		const choice = await dialog.showOpenDialog(win, {
+			title: "Выберите файл для Assistant",
+			properties: ["openFile"],
+			filters: [
+				{ name: "Документы и изображения", extensions: documentExtensions },
+			],
 		});
-		win.on("close", (e) => {
-			if (!quitting) {
-				e.preventDefault();
-				win.hide();
-			}
-		});
-		win.on("moved", () => db.write("position", win.getPosition()));
-		app.on("second-instance", show);
-		const shortcut = globalShortcut.register(
-			"CommandOrControl+Alt+Space",
-			() => {
-				show();
-				win.webContents.send("shortcut");
-			},
-		);
-		function apply() {
-			const s = db.settings();
-			win.setTitle(s.name);
-			tray.setToolTip(s.name);
-			win.setAlwaysOnTop(s.alwaysOnTop);
-			const width = { regular: 350, compact: 320, large: 420 }[s.size];
-			win.setSize(width, Math.round(width * 1.3));
+		if (choice.canceled || quitting || !choice.filePaths[0]) return null;
+		const path = choice.filePaths[0];
+		const id = randomUUID();
+		if (fileChoices.size > 3) fileChoices.clear();
+		fileChoices.set(id, path);
+		return { id, name: basename(path) };
+	});
+	handle("detachFile", (id: unknown) => {
+		if (typeof id === "string") fileChoices.delete(id);
+	});
+	handle("localFolder", async () => {
+		mkdirSync(localFolder, { recursive: true });
+		if (await shell.openPath(localFolder))
+			throw new Error("Не удалось открыть папку модели.");
+	});
+	handle("reduceMotion", (value: unknown) => {
+		placement.reduceMotion = value === true;
+	});
+	handle(
+		"readyAudio",
+		() => Uint8Array.from(readFileSync(join(root, "ui/ready.mp3"))).buffer,
+	);
+	handle("settings", (patch: unknown, apiPatch?: unknown) => {
+		const next = updateSettings(settings, patch);
+		const nextApis =
+			apiPatch === undefined
+				? undefined
+				: updateProtectedApis(protectedApis, apiPatch, fileConfig());
+		if (next.autostart !== settings.autostart)
+			app.setLoginItemSettings({ openAtLogin: next.autostart });
+		db.savePreferences(next, nextApis);
+		settings = next;
+		if (nextApis) {
+			protectedApis = nextApis;
+			cachedUntil = 0;
+			audioCache.clear();
+			warmModel();
 		}
 		apply();
-		const active = new Map<string, AbortController>();
-		const timer = setInterval(() => {
-			const settings = db.settings();
-			if (settings.dnd) return;
-			for (const reminder of db.reminders()) {
-				if (reminder.due > Date.now()) break;
-				if (settings.notifications && Notification.isSupported())
-					new Notification({
-						title: settings.name,
-						body: reminder.text,
-					}).show();
-				win.webContents.send("reminder", reminder.text);
-				db.dismiss(reminder.id);
-			}
-		}, 1000);
-		async function job<T>(id: string, fn: (s: AbortSignal) => Promise<T>) {
-			const ctl = new AbortController();
-			active.set(id, ctl);
-			try {
-				return await fn(ctl.signal);
-			} finally {
-				active.delete(id);
-			}
+		return settings;
+	});
+	handle("hide", () => win.hide());
+	handle("reveal", () => {
+		const hidden = !visible();
+		if (win.isMinimized()) win.restore();
+		if (!win.isVisible()) win.showInactive();
+		win.moveTop();
+		if (hidden) placement.avoidPointer();
+	});
+	handle("connect", async () => {
+		const pick = await dialog.showOpenDialog(win, {
+			title: "Подключить файл с ключами",
+			properties: ["openFile"],
+			filters: [{ name: "Файл API", extensions: ["txt"] }],
+		});
+		if (pick.canceled || quitting) return "";
+		const file = pick.filePaths[0],
+			candidate = config(folder, project, file);
+		if (!candidate.fish && !(candidate.base && candidate.key))
+			throw new Error("В файле не найдены настройки API.");
+		const services = [
+			candidate.fish ? "Fish Audio" : "",
+			candidate.base && URL.canParse(candidate.base)
+				? new URL(candidate.base).hostname
+				: "",
+		]
+			.filter(Boolean)
+			.join(", ");
+		db.write("credentialFile", file);
+		cachedUntil = 0;
+		audioCache.clear();
+		warmModel();
+		return services;
+	});
+	handle("config", async () => {
+		try {
+			writeFileSync(
+				join(folder, ".env"),
+				"FISH_API_KEY=\nFISH_VOICE_ID=\nLLM_BASE_URL=\nLLM_API_KEY=\nLLM_MODEL=\n",
+				{ flag: "wx" },
+			);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
 		}
-		function handle<A extends unknown[], R>(
-			name: string,
-			fn: (...args: A) => R,
-		) {
-			ipcMain.handle(name, (event, ...args) => {
-				if (event.senderFrame?.url !== page || event.sender !== win.webContents)
-					throw new Error("Недоступно.");
-				return fn(...(args as A));
-			});
-		}
-		handle("initial", () => ({
-			settings: db.settings(),
-			history: db.history(),
-			memories: db.memories(),
-			fish: Boolean(getConfig().fish),
-			shortcut,
-		}));
-		handle("voiceAvailable", () => Boolean(getConfig().fish));
-		handle(
-			"readyAudio",
-			() => Uint8Array.from(readFileSync(join(root, "ui/ready.mp3"))).buffer,
-		);
-		handle("settings", (patch: unknown) => {
-			const s = updateSettings(db.settings(), patch);
-			if (s.autostart !== db.settings().autostart)
-				app.setLoginItemSettings({ openAtLogin: s.autostart });
-			db.write("settings", s);
-			apply();
-			return s;
-		});
-		handle("hide", () => win.hide());
-		handle("connect", async () => {
-			const pick = await dialog.showOpenDialog(win, {
-				title: "Подключить локальный файл ключей",
-				properties: ["openFile"],
-				filters: [{ name: "Файл API", extensions: ["txt"] }],
-			});
-			if (pick.canceled) return "";
-			const file = pick.filePaths[0],
-				candidate = config(folder, project, file);
-			if (!candidate.fish && !candidate.key)
-				throw new Error("В файле не найдены настройки API.");
-			const services = [
-				candidate.fish ? "Fish Audio" : "",
-				candidate.base ? new URL(candidate.base).hostname : "",
-			]
-				.filter(Boolean)
-				.join(", ");
-			db.write("credentialFile", file);
-			return services;
-		});
-		handle("config", async () => {
-			const file = join(folder, ".env");
-			if (!existsSync(file))
-				writeFileSync(
-					file,
-					"FISH_API_KEY=\nFISH_VOICE_ID=\nLLM_BASE_URL=\nLLM_API_KEY=\nLLM_MODEL=\n",
-				);
-			const error = await shell.openPath(folder);
-			if (error) throw new Error(error);
-		});
-		handle("clear", async (all: boolean = false) => {
-			if (all && db.settings().autostart)
+		if (await shell.openPath(folder))
+			throw new Error("Не удалось открыть папку настроек.");
+	});
+	handle("diagnostics", async () => {
+		journal.write("diagnostics.open");
+		await journal.flush();
+		if (await shell.openPath(journal.path))
+			throw new Error("Не удалось открыть журнал.");
+	});
+	handle("clear", async (all: unknown) => {
+		if (clearing) return false;
+		clearing = true;
+		jobs.cancel();
+		try {
+			await jobs.drain();
+			if (quitting) return false;
+			if (all === true && settings.autostart)
 				app.setLoginItemSettings({ openAtLogin: false });
-			db.clear(all);
+			db.clear(all === true);
+			if (all === true) {
+				protectedApis = {};
+				fileChoices.clear();
+			}
+			audioCache.clear();
+			cachedUntil = 0;
+			settings = db.settings();
 			apply();
 			return true;
-		});
-		handle("cancel", (id: string) => active.get(id)?.abort());
-		handle("asr", (id: string, bytes: ArrayBuffer) =>
-			job(id, (signal) => transcript(getConfig(), bytes, signal)),
-		);
-		handle("tts", (id: string, text: string) =>
-			job(id, (signal) =>
-				speak(getConfig(), db.settings(), text.slice(0, 8000), signal),
-			),
-		);
-		handle("ask", (id: string, input: string) =>
-			job(id, async (signal) => {
-				const text = input.trim().slice(0, 8000),
-					s = db.settings();
-				if (!text) throw new Error("Введите сообщение.");
-				const q = text
-					.toLowerCase()
-					.replace(/[?!.]+$/u, "")
-					.trim();
-				let reply: string,
-					usedTool = false,
-					spoken = "Готово.";
-				const callTool = async (call: ToolCall) => {
-					usedTool = true;
-					win.webContents.send("tool", id, call.action);
-					const output = await executeTool(db, call, signal);
-					if (
-						[
-							"open_site",
-							"web_search",
-							"play_video",
-							"open_app",
-							"volume",
-							"timer",
-							"note",
-							"clipboard_write",
-							"clock",
-						].includes(call.action)
-					)
-						spoken = output.text;
-					else if (call.action === "clipboard_read")
-						spoken = "Буфер обмена выведен в диалог.";
-					return output;
-				};
-				const runChat = (
-					attachment?: Awaited<ReturnType<typeof executeTool>>,
-				) =>
-					chat(
-						getConfig(),
-						s,
-						db.history(16, true),
-						s.memoryEnabled
-							? db
-									.memories()
-									.slice(0, 20)
-									.map((m) => m.text)
-							: [],
-						text,
-						signal,
-						(value) => win.webContents.send("delta", id, value),
-						attachment ? undefined : { schema: toolSchema, run: callTool },
-						attachment,
-					);
-				const command = localCommand(text);
-				if (/^(который час|сколько времени|what time is it|time)$/u.test(q))
-					reply = new Date().toLocaleTimeString(
-						/[а-я]/i.test(q) ? "ru-RU" : "en-US",
-						{ hour: "2-digit", minute: "2-digit" },
-					);
-				else if (
-					/^(как тебя зовут|назови свое имя|назови своё имя|what is your name|what's your name)$/u.test(
-						q,
-					)
-				)
-					reply = /[а-я]/i.test(q)
-						? `Меня зовут ${s.name}.`
-						: `My name is ${s.name}.`;
-				else if (
-					/^(какая сегодня дата|какое сегодня число|today.s date)$/u.test(q)
-				)
-					reply = new Date().toLocaleDateString(
-						/[а-я]/i.test(q) ? "ru-RU" : "en-US",
-						{ dateStyle: "full" },
-					);
-				else if (/^(запомни|remember)\s+/iu.test(text) && s.memoryEnabled) {
-					db.remember(text.replace(/^\S+\s+/u, ""));
-					reply = "Сохранено в памяти.";
-				} else if (command) {
-					const output = await callTool(command);
-					reply = output.analyze ? await runChat(output) : output.text;
-				} else reply = await runChat();
-				signal.throwIfAborted();
-				const make = (role: Message["role"], text: string): Message => ({
-					id: randomUUID(),
-					role,
-					text,
-					at: Date.now(),
-				});
-				const user = make("user", text),
-					answer = make("assistant", reply);
-				db.addExchange(user, answer, usedTool);
-				return { user, answer, local: usedTool, spoken };
-			}),
-		);
-		handle("forget", (id: string) => {
-			db.forget(id);
-			return db.memories();
-		});
-		win.once("ready-to-show", show);
-		void win.loadURL(page);
-		app.on("will-quit", () => {
-			clearInterval(timer);
-			active.forEach((c) => {
-				c.abort();
-			});
-			globalShortcut.unregisterAll();
-			db.close();
-		});
+		} finally {
+			clearing = false;
+		}
 	});
+	handle("cancel", (id: string) => {
+		if (typeof id === "string") jobs.cancel(id);
+	});
+	handle("asr", (id: string, bytes: ArrayBuffer) =>
+		jobs.run("asr", id, (signal) => {
+			if (!(bytes instanceof ArrayBuffer))
+				throw new Error("Некорректный звук.");
+			return transcript(getConfig(), bytes, signal, settings);
+		}),
+	);
+	handle("tts", (id: string, input: string) =>
+		jobs.run("tts", id, async (signal) => {
+			if (typeof input !== "string" || !input.trim())
+				throw new Error("Нужен текст для озвучивания.");
+			const text = input.slice(0, 8000),
+				voice = settings,
+				credentials = getConfig();
+			const key = JSON.stringify([
+				voice.voiceId || credentials.voice,
+				voice.speed,
+				text,
+			]);
+			const previous = audioCache.get(key);
+			if (previous && credentials.fish) return previous;
+			const bytes = await speak(credentials, voice, text, signal);
+			signal.throwIfAborted();
+			if (text.length <= 180 && bytes.byteLength <= 160_000) {
+				audioCache.set(key, bytes);
+				if (audioCache.size > 16)
+					audioCache.delete(audioCache.keys().next().value ?? "");
+			}
+			return bytes;
+		}),
+	);
+	handle("ask", (id: string, input: string, fileId?: unknown) =>
+		jobs.run("ask", id, async (signal) => {
+			if (clearing || typeof input !== "string")
+				throw new Error("Запрос недоступен.");
+			const trace = randomUUID().slice(0, 8);
+			const local = localModel.available ? localModel.turn(signal) : undefined;
+			const progress = (step: StepProgress) => {
+				journal.write("tool", {
+					trace,
+					action: step.action,
+					index: step.index,
+					phase: step.phase,
+					status: step.status ?? "",
+				});
+				send("tool", id, step);
+			};
+			try {
+				let attached: ToolResult | undefined;
+				if (fileId !== undefined && fileId !== null) {
+					const path =
+						typeof fileId === "string" ? fileChoices.get(fileId) : undefined;
+					if (!path || typeof fileId !== "string")
+						throw new Error("Приложите файл ещё раз.");
+					fileChoices.delete(fileId);
+					const step = { action: "read_document" as const, index: 1, total: 1 };
+					progress({ ...step, phase: "running" });
+					try {
+						attached = await readDocument(path, protectedFiles(), signal);
+						progress({ ...step, phase: "settled", status: "verified" });
+					} catch (error) {
+						if (!signal.aborted) progress({ ...step, phase: "failed" });
+						throw error;
+					}
+				}
+				return await answer(
+					db,
+					getConfig,
+					input,
+					signal,
+					(call, stepSignal) => {
+						return executeTool(db, call, stepSignal, {
+							move: (position, monitor, abort) =>
+								placement.move(position, monitor, abort),
+							protectedFiles: protectedFiles(),
+							browser: (action, argument, abort) =>
+								browser.execute(action, argument, abort),
+						});
+					},
+					{
+						delta: (value) => send("delta", id, value),
+						route: (route, early) => {
+							journal.write("model.route", { trace, route });
+							send("route", id, route, early);
+						},
+						progress,
+					},
+					local,
+					attached,
+				);
+			} finally {
+				await local?.close();
+			}
+		}),
+	);
+	handle("forget", (id: string) => {
+		if (typeof id === "string") db.forget(id);
+		return db.memories();
+	});
+	apply();
+	journal.write("startup", { version: app.getVersion() });
+	win.once("ready-to-show", () => {
+		show();
+		warmModel();
+	});
+	loadView();
+	app.on("before-quit", () => {
+		quitting = true;
+		browser.close();
+		localModel.stop();
+	});
+	app.on("will-quit", () => {
+		clearTimeout(recovery);
+		clearInterval(timer);
+		jobs.cancel();
+		placement.dispose();
+		globalShortcut.unregisterAll();
+		db.close();
+	});
+}
+
+const appData = app.getPath("appData");
+if (app.getPath("userData") === join(appData, app.getName())) {
+	const compatibleProfile = join(appData, "Jarvis ASCII");
+	mkdirSync(compatibleProfile, { recursive: true });
+	app.setPath("userData", compatibleProfile);
+}
+app.setName(productName);
+if (!app.requestSingleInstanceLock()) app.quit();
+else
+	void app
+		.whenReady()
+		.then(start)
+		.catch(() => {
+			dialog.showErrorBox(
+				productName,
+				"Не удалось открыть профиль Assistant. Проверьте доступ к папке данных приложения.",
+			);
+			app.quit();
+		});

@@ -1,30 +1,200 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>JARVIS</title><link rel="stylesheet" href="style.css"></head>
-<body><header><span class="mark" aria-hidden="true">◉</span><strong id="title">JARVIS</strong>
-<button type="button" id="options" title="Настройки" aria-label="Настройки">⚙</button><button type="button" id="hide" title="Свернуть в трей" aria-label="Свернуть в трей">−</button></header>
-<main id="home"><div class="scope"><canvas aria-label="Анимированная ASCII-сфера"></canvas></div>
-<div class="readout"><small id="state">IDLE</small><p id="status" role="status">Готов к работе</p></div>
-<div class="actions"><button type="button" id="talk">Говорить</button><button type="button" id="chat">Диалог ↗</button></div>
-<footer><button type="button" id="mute">Микрофон</button><span id="activity">выключен</span></footer></main>
-<section id="settings" hidden><div class="bar"><h1>Настройки</h1><button type="button" class="back">Назад</button><button class="primary" type="submit" form="prefs">Сохранить</button></div>
-<p id="prefError" role="alert"></p><form id="prefs"><label>Имя ассистента<input name="name" required maxlength="64" autocomplete="off"></label>
-<label>Вариант произношения<input name="wakeAlias" placeholder="Например, Нова для NOVA" autocomplete="off"></label>
-<label class="check"><input name="wakeEnabled" type="checkbox">Активация по имени</label>
-<p class="hint">В этом режиме речевые фрагменты с микрофона отправляются в Fish Audio для распознавания обращения. Аудио хранится в оперативной памяти.</p>
-<label class="check"><input name="speak" type="checkbox">Озвучивать ответы через Fish Audio</label>
-<label>Голос Fish Audio · Voice ID<input name="voiceId" placeholder="Adrian · Fish Official"></label>
-<label>Скорость речи<input name="speed" type="range" min="0.7" max="1.5" step="0.01"></label>
-<label>Микрофон<select name="microphone"></select></label><label>Выход звука<select name="output"></select></label>
-<label>Чувствительность сферы<input name="sensitivity" type="range" min="0.5" max="2.5" step="0.1"></label>
-<label>Размер окна<select name="size"><option value="compact">Маленький</option><option value="regular">Обычный</option><option value="large">Большой</option></select></label>
-<label class="check"><input name="alwaysOnTop" type="checkbox">Поверх окон</label><label class="check"><input name="autostart" type="checkbox">Запуск с Windows</label><label class="check"><input name="dnd" type="checkbox">Не беспокоить</label>
-<label class="check"><input name="notifications" type="checkbox">Уведомления о таймерах</label>
-<label class="check"><input name="memoryEnabled" type="checkbox">Передавать сохранённые факты модели диалога</label>
-<label>Модель диалога<input name="model" placeholder="Автоматически"></label><button type="button" id="connect">Подключить api.txt…</button><button type="button" id="config">Папка настроек API ↗</button>
-</form>
-<h2>Память</h2><div id="memories"></div><p><button type="button" id="reset">Сбросить локальные данные</button></p></section>
-<section id="dialog" hidden><div class="bar"><h1>Диалог</h1><button type="button" class="back">Назад</button></div>
-<div id="history"></div><form id="compose"><label for="message">Сообщение</label><textarea id="message" rows="2" maxlength="8000" required></textarea><button type="submit" class="primary">Отправить ↵</button></form><button type="button" id="clear">Очистить историю</button></section>
-<script type="module" src="app.js"></script></body></html>
+<html lang="ru">
+<head>
+	<meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+	<title>Assistant</title>
+	<link rel="icon" href="assistant.png" type="image/png">
+	<link rel="stylesheet" href="style.css">
+</head>
+<body data-panel="home">
+	<div class="scene" aria-hidden="true">
+		<div class="lattice">
+			<div id="latticeCamera">
+				<i class="lattice-sweep"></i>
+				<i id="gridSignal"></i>
+			</div>
+			<i id="gridPulse"></i>
+		</div>
+		<div class="ambient"><canvas id="sphere"></canvas></div>
+	</div>
+	<div class="scene-frost" aria-hidden="true"></div>
+	<div class="reflections" aria-hidden="true"><i id="pointerGlow"></i><i id="clickWave"></i></div>
+	<header class="titlebar">
+		<span class="mark" aria-hidden="true"></span>
+		<strong>Assistant</strong>
+		<span id="title" class="assistant-name">JARVIS</span>
+		<button class="icon subtle" type="button" id="options" aria-controls="settings" aria-expanded="false" title="Настройки" aria-label="Настройки">⚙</button>
+		<button class="icon subtle" type="button" id="hide" title="Свернуть в трей" aria-label="Свернуть в трей">−</button>
+	</header>
+
+	<main id="home" class="view">
+		<div class="readout">
+			<div class="readout-top">
+				<span class="indicator" aria-hidden="true"></span>
+				<span id="state" role="status">На связи</span>
+				<span id="steps"></span>
+			</div>
+			<p id="status">Готов к работе.</p>
+			<p id="caption" aria-hidden="true" hidden></p>
+			<p id="notice" class="notice" hidden></p>
+			<p id="reminder" class="reminder" role="status" hidden></p>
+		</div>
+		<div class="actions">
+			<button class="primary" type="button" id="talk">Говорить</button>
+			<button type="button" id="chat" aria-controls="dialog">Диалог <span aria-hidden="true">↗</span></button>
+		</div>
+		<footer class="widget-footer">
+			<button class="subtle mic-toggle" type="button" id="mute" aria-pressed="false" aria-describedby="activity"><span class="mic-dot" aria-hidden="true"></span>Микрофон</button>
+			<span id="activity">Выключен</span>
+			<kbd id="shortcut" title="Вызвать ассистента из любого окна" hidden>Ctrl + Alt + Space</kbd>
+		</footer>
+	</main>
+
+	<section id="dialog" class="view sheet" aria-labelledby="dialogTitle" hidden>
+		<div class="sheet-bar">
+			<button type="button" class="subtle back" aria-label="Назад к ассистенту">←</button>
+			<h1 id="dialogTitle">Диалог</h1>
+			<button class="subtle" type="button" id="clear">Очистить</button>
+		</div>
+		<div class="transcript" id="transcript">
+			<div class="history-nav">
+				<button class="subtle" type="button" id="older" hidden>Ранее</button>
+				<button class="subtle" type="button" id="latest" hidden>К последним</button>
+			</div>
+			<div id="history"></div>
+		</div>
+		<div class="dialog-status">
+			<span id="dialogStatus" role="status"></span>
+			<button class="subtle" type="button" id="agentMode" aria-pressed="false" title="Выполнить задачу в несколько шагов">Агент</button>
+			<button class="subtle" type="button" id="interrupt" hidden>Прервать</button>
+		</div>
+		<form id="compose">
+			<div class="attachment-chip" id="attachmentChip" hidden>
+				<span id="attachmentName"></span>
+				<button type="button" class="subtle icon" id="removeAttachment" title="Убрать вложение" aria-label="Убрать вложение">×</button>
+			</div>
+			<div class="composer">
+				<button type="button" class="subtle icon" id="attachFile" title="Приложить файл" aria-label="Приложить файл">+</button>
+				<label class="sr-only" for="message">Сообщение</label>
+				<textarea id="message" rows="1" maxlength="8000" placeholder="Напиши сообщение…" required></textarea>
+				<button type="submit" class="primary icon" id="send" title="Отправить · Enter" aria-label="Отправить" disabled>↑</button>
+			</div>
+		</form>
+	</section>
+
+	<section id="settings" class="view sheet" aria-labelledby="prefsTitle" hidden>
+		<div class="sheet-bar">
+			<button type="button" class="subtle back" aria-label="Назад к ассистенту">←</button>
+			<h1 id="prefsTitle">Настройки</h1>
+			<button class="primary" id="save" type="submit" form="prefs">Сохранить</button>
+		</div>
+		<p id="prefError" class="settings-notice" role="status" hidden></p>
+		<div class="preferences-tabs" role="tablist" aria-label="Разделы настроек">
+			<button type="button" id="tab-api" role="tab" aria-selected="true" aria-controls="prefs-api">API</button>
+			<button type="button" id="tab-voice" role="tab" aria-selected="false" aria-controls="prefs-voice" tabindex="-1">Голос</button>
+			<button type="button" id="tab-widget" role="tab" aria-selected="false" aria-controls="prefs-widget" tabindex="-1">Виджет</button>
+			<button type="button" id="tab-memory" role="tab" aria-selected="false" aria-controls="prefs-memory" tabindex="-1">Память</button>
+		</div>
+		<div class="preferences">
+			<form id="prefs" novalidate>
+				<section id="prefs-api" role="tabpanel" aria-labelledby="tab-api">
+					<fieldset>
+						<legend>Как отвечать</legend>
+						<label>Модель <select name="modelMode">
+							<option value="auto">Автоматически</option>
+							<option value="local">Локальная Qwen 3.5 4B</option>
+							<option value="cloud">Облачный API</option>
+						</select></label>
+						<p class="hint connection-status" id="localStatus" role="status"></p>
+						<button class="subtle model-folder" type="button" id="localFolder">Папка локальной модели ↗</button>
+					</fieldset>
+					<fieldset>
+						<legend>Облачная модель</legend>
+						<label>Подключение <select name="provider">
+							<option value="auto">Из файла или окружения</option>
+							<option value="groq">GroqCloud</option>
+							<option value="cerebras">Cerebras</option>
+							<option value="cloudru">Cloud.ru</option>
+							<option value="custom">Другой OpenAI-совместимый API</option>
+						</select></label>
+						<p class="hint connection-status" id="llmStatus" role="status"></p>
+						<div id="providerFields" class="api-fields" hidden>
+							<label>Адрес HTTPS <input name="apiBase" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.example.com/v1"></label>
+							<label>Ключ API <input name="apiKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false"></label>
+						</div>
+						<label>Модель диалога <input name="model" maxlength="256" spellcheck="false" placeholder="Автоматически"></label>
+					</fieldset>
+					<fieldset>
+						<legend>Fish Audio</legend>
+						<p class="hint connection-status" id="fishStatus" role="status"></p>
+						<label>Ключ для распознавания и озвучки <input name="fishKey" type="password" maxlength="4096" autocomplete="off" spellcheck="false" aria-describedby="fishStatus"></label>
+						<label class="check" id="fileFish" hidden><span>Взять ключ из файла или окружения</span><input name="useFileFish" type="checkbox"></label>
+					</fieldset>
+					<div class="button-stack">
+						<button type="button" id="connect">Подключить api.txt…</button>
+						<button type="button" id="config">Папка настроек API ↗</button>
+					</div>
+				</section>
+				<section id="prefs-voice" role="tabpanel" aria-labelledby="tab-voice" hidden>
+				<fieldset>
+					<legend>Голосовой вызов</legend>
+					<label>Имя ассистента <input name="name" required maxlength="64" autocomplete="off" aria-describedby="nameHint"></label>
+					<p class="hint" id="nameHint">Это имя видно в окне. Произнеси его перед командой, чтобы вызвать ассистента.</p>
+					<label class="check"><span>Активация по имени</span><input name="wakeEnabled" type="checkbox"></label>
+				</fieldset>
+				<fieldset>
+					<legend>Речь и звук</legend>
+					<p class="hint">Речь распознаёт Fish Audio Transcribe 2 Pro.</p>
+					<label class="check"><span>Озвучивать ответы</span><input name="speak" type="checkbox"></label>
+					<div class="device-fields">
+						<label>Микрофон <select name="microphone"></select></label>
+						<label>Выход звука <select name="output"></select></label>
+					</div>
+					<label>Fish Audio Voice ID <input name="voiceId" placeholder="Голос по умолчанию"></label>
+					<label>Скорость речи <input name="speed" type="range" min="0.7" max="1.5" step="0.01"></label>
+				</fieldset>
+				</section>
+				<section id="prefs-widget" role="tabpanel" aria-labelledby="tab-widget" hidden>
+				<fieldset>
+					<legend>Окно</legend>
+					<label>Размер окна <select name="size"><option value="compact">Маленький</option><option value="regular">Обычный</option><option value="large">Большой</option></select></label>
+					<label>Реакция сферы на звук <input name="sensitivity" type="range" min="0.5" max="2.5" step="0.1"></label>
+					<label class="check"><span>Подстраивать окно при вызове</span><input name="autoMove" type="checkbox"></label>
+					<p class="hint">При вызове из трея окно может освободить место возле курсора. Положение можно менять голосом.</p>
+					<label class="check"><span>Поверх окон</span><input name="alwaysOnTop" type="checkbox"></label>
+					<label class="check"><span>Запуск с Windows</span><input name="autostart" type="checkbox"></label>
+					<label class="check"><span>Не беспокоить</span><input name="dnd" type="checkbox"></label>
+					<label class="check"><span>Уведомления о таймерах</span><input name="notifications" type="checkbox"></label>
+				</fieldset>
+				</section>
+				<section id="prefs-memory" role="tabpanel" aria-labelledby="tab-memory" hidden>
+				<fieldset>
+					<legend>Контекст</legend>
+					<label class="check"><span>Учитывать прошлые сообщения</span><input name="historyEnabled" type="checkbox"></label>
+					<label class="check"><span>Учитывать сохранённые факты</span><input name="memoryEnabled" type="checkbox"></label>
+				</fieldset>
+				<h2>Сохранённые факты</h2>
+				<div id="memories"></div>
+				<div class="button-stack settings-actions">
+					<button type="button" id="diagnostics">Журнал работы ↗</button>
+					<button type="button" id="reset">Сбросить локальные данные</button>
+				</div>
+				</section>
+			</form>
+		</div>
+	</section>
+	<dialog id="confirm" aria-labelledby="confirmTitle" aria-describedby="confirmDetail">
+		<form method="dialog">
+			<h2 id="confirmTitle">Удалить данные?</h2>
+			<p id="confirmDetail"></p>
+			<div class="actions">
+				<button type="submit" value="cancel" autofocus>Отмена</button>
+				<button type="submit" class="destructive" value="allow">Удалить</button>
+			</div>
+		</form>
+	</dialog>
+	<script type="module" src="app.js"></script>
+</body>
+</html>

@@ -10,6 +10,10 @@ app.setAppPath(root);
 app.commandLine.appendSwitch("autoplay-policy", "no-user-gesture-required");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function main() {
+	const { openStore } = await import("../dist/main/store.js");
+	const db = openStore(path.join(app.getPath("userData"), "assistant.sqlite"));
+	db.write("settings", { ...db.settings(), wakeEnabled: false });
+	db.close();
 	await import("../dist/main/index.js");
 	let win;
 	for (let i = 0; i < 100; i++) {

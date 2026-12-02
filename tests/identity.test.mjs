@@ -11,6 +11,13 @@ for (const [phrase, name, alias, expected] of [
 	["Hey, Jarvis, What time is it?", "JARVIS", "", "What time is it?"],
 	["Джарвис!", "JARVIS", "", ""],
 	["Эй, НОВА! Который час?", "NOVA", "Нова", "Который час?"],
+	["Нова… Открой блокнот", "Nova", "", "Открой блокнот"],
+	["Nova, привет", "Нова", "", "привет"],
+	["Нова", "Nova", "", ""],
+	["Maxa, привет!", "Maksa", "Maksa", "привет!"],
+	["Макса", "Maksa", "", ""],
+	["Максим, открой окно", "Maksa", "", null],
+	["найди видео про Макса", "Maksa", "", null],
 	["Хей, СЕМА, привет", "Сёма", "", "привет"],
 	["hello, blue bird — Open Notes.", "Blue Bird", "", "Open Notes."],
 	["новатор", "Нова", "", null],
@@ -51,6 +58,16 @@ test("renamed identity survives restart and private tool results stay local", ()
 			[user, answer],
 		);
 		assert.deepEqual(db.history(16, true), []);
+		db.addExchange(
+			{ ...user, id: "3" },
+			{ ...answer, id: "4" },
+			true,
+			"Буфер обмена прочитан.",
+		);
+		assert.deepEqual(
+			db.history(16, true).map((m) => m.text),
+			["Запросил действие на компьютере.", "Буфер обмена прочитан."],
+		);
 	} finally {
 		db.close();
 		rmSync(dir, { recursive: true });

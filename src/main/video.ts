@@ -1,80 +1,157 @@
-const platform =
-	/(?:на\s+|on\s+)?(?:ютуб[а-я]*|ютуп[а-я]*|утуп[а-я]*|ютьюб[а-я]*|youtube)/giu;
+const youtubeNames =
+	/(?:\b(?:youtube|you tube)\b|(?<!\p{L})(?:ютуб|ютуп|утуп|ютьюб)[аеуы]?(?!\p{L}))/iu;
+const youtubeSuffix =
+	/(?:^|\s+)(?:(?:на|в|on)\s+)?(?:youtube|you tube|ютуб|ютуп|утуп|ютьюб)[аеуы]?[\s.!?]*$/iu;
+const videoNoun = "(?:видео|ролик|клип|video)(?![\\p{L}\\p{N}])";
+const videoId = /^[\w-]{11}$/u;
+const publicVideo = "jNQXAC9IVRw"; // "Me at the zoo", a short, public video.
+const watchUrl = (id: string) =>
+	new URL(`https://www.youtube.com/watch?v=${id}`);
 
-export function videoQuery(text: string): string | undefined {
+export function youtubeLink(value: string) {
+	if (!URL.canParse(value)) return;
+	const url = new URL(value);
 	if (
-		!/(?:видео|ролик|клип|video|ютуб|youtube|утуп)/iu.test(text) ||
-		!/(?:откр|включ|покаж|найди|запусти|play|open|watch|любое видео)/iu.test(
-			text,
-		)
+		!["https:", "http:"].includes(url.protocol) ||
+		url.username ||
+		url.password
 	)
 		return;
-	const query = text
-		.replace(platform, " ")
-		.replace(
-			/^(?:пожалуйста[, ]*)?(?:открой|открыть|включи|покажи|найди|запусти|play|open|watch)\s*/iu,
-			"",
-		)
-		.replace(
-			/(?:любое|любой|первое|первый|any|a)\s+(?=видео|ролик|клип|video)/giu,
-			"",
-		)
-		.replace(
-			/^(?:видео|ролик|клип|video)\s*(?:на имя|по запросу|про|о|about|of)?\s*/iu,
-			"",
-		)
+	const [, path, id] = url.pathname.split("/");
+	if (url.hostname === "youtu.be" && videoId.test(path)) return watchUrl(path);
+	if (
+		!["youtube.com", "www.youtube.com", "m.youtube.com"].includes(url.hostname)
+	)
+		return;
+	const candidate =
+		path === "watch"
+			? url.searchParams.get("v")
+			: path === "shorts" || path === "live"
+				? id
+				: null;
+	if (candidate && videoId.test(candidate)) return watchUrl(candidate);
+}
+
+export function videoIntent(
+	command: string,
+):
+	| { action: "play_video" | "search_video" | "open_site"; argument: string }
+	| undefined {
+	const parts = command.match(
+		/^(открой|откройте|включи|покажи|найди|поищи|запусти|посмотри|play|open|watch|find|search for)\s+(.+)$/iu,
+	);
+	if (!parts) return;
+	const requested = parts[2].replace(/^(?:мне|для меня|me)\s+/iu, "");
+	const head = requested.replace(
+		/^(?:на|в|on)\s+(?:youtube|ютубе?|ютупе?|утупе?|ютьюбе?)\s+/iu,
+		"",
+	);
+	const direct = youtubeLink(head);
+	if (direct) return { action: "play_video", argument: direct.href };
+	if (
+		/^(?:youtube|you tube|ютуб|ютуп|утуп|ютьюб)(?:\.com)?$/iu.test(head) &&
+		/^(открой|откройте|open|запусти)$/iu.test(parts[1])
+	)
+		return { action: "open_site", argument: "https://www.youtube.com/" };
+	const match = head.match(
+		new RegExp(
+			`^(?:(любое|любой|первое|первый|any|a)\\s+)?${videoNoun}\\s*(.*)$`,
+			"iu",
+		),
+	);
+	const search = /^(найди|поищи|find|search)/iu.test(parts[1]);
+	if (!match) {
+		if (!youtubeNames.test(requested) || !search) return;
+		const topic = head
+			.replace(youtubeSuffix, "")
+			.replace(/^(?:на|в|on)\s+(?:youtube|ютубе?)\s+/iu, "")
+			.trim();
+		if (topic && topic !== requested)
+			return { action: "search_video", argument: topic };
+		return;
+	}
+	const argument = match[2]
+		.replace(youtubeSuffix, "")
+		.replace(/^(?:на имя|по запросу|на тему|про|о|about|of)\s+/iu, "")
 		.replace(/^[\s"'«».,:–-]+|[\s"'«».,!?]+$/gu, "")
 		.trim();
-	return query || undefined;
+	return {
+		action: search && !match[1] && argument ? "search_video" : "play_video",
+		argument,
+	};
+}
+
+export function videoSearch(query: string) {
+	const url = new URL("https://www.youtube.com/results");
+	url.searchParams.set("search_query", query.trim() || "видео");
+	return url;
 }
 
 export function firstVideo(html: string): string | undefined {
-	const payload = html.match(
-		/(?:var\s+ytInitialData\s*=\s*|window\["ytInitialData"\]\s*=\s*)(\{[^\n]*?\});\s*<\/script>/u,
+	const source = html.match(
+		/(?:\bvar\s+ytInitialData\s*=\s*|window\s*\[\s*["']ytInitialData["']\s*\]\s*=\s*)(\{[\s\S]*?\});?\s*<\/script>/u,
 	)?.[1];
-	if (!payload) return;
-	const rows =
-		JSON.parse(payload)?.contents?.twoColumnSearchResultsRenderer
-			?.primaryContents?.sectionListRenderer?.contents;
-	for (const group of Array.isArray(rows) ? rows : []) {
-		for (const item of group.itemSectionRenderer?.contents || []) {
-			const card = item.lockupViewModel;
+	if (!source) return;
+	try {
+		const data = JSON.parse(source);
+		const roots = data?.contents;
+		const pending = [
+			roots?.twoColumnSearchResultsRenderer?.primaryContents ??
+				roots?.sectionListRenderer ??
+				roots?.singleColumnSearchResultsRenderer ??
+				roots,
+		];
+		for (let visited = 0; pending.length && visited < 3000; visited++) {
+			const node = pending.shift();
+			if (!node || typeof node !== "object") continue;
+			const card = node.lockupViewModel;
 			const id =
-				item.videoRenderer?.videoId ??
+				node.videoRenderer?.videoId ??
+				node.compactVideoRenderer?.videoId ??
+				node.videoWithContextRenderer?.videoId ??
 				(card?.contentType === "LOCKUP_CONTENT_TYPE_VIDEO"
 					? card.contentId
 					: undefined);
-			if (typeof id === "string" && /^[\w-]{11}$/u.test(id)) return id;
+			if (typeof id === "string" && videoId.test(id)) return id;
+			for (const key of [
+				"contents",
+				"content",
+				"items",
+				"sectionListRenderer",
+				"itemSectionRenderer",
+			])
+				if (Array.isArray(node[key])) pending.push(...node[key].slice(0, 200));
+				else if (node[key]) pending.push(node[key]);
 		}
+	} catch {
+		/* YouTube may return an interstitial instead of results. */
 	}
 }
 
 export async function resolveVideo(query: string, signal: AbortSignal) {
-	const search = new URL("https://www.youtube.com/results");
-	search.searchParams.set("search_query", query);
+	signal.throwIfAborted();
+	const direct = youtubeLink(query);
+	if (direct) return { url: direct.href, fallback: false };
+	if (!query.trim())
+		return { url: watchUrl(publicVideo).href, fallback: false };
+
+	const search = videoSearch(query);
 	for (const host of ["www.youtube.com", "m.youtube.com"]) {
 		try {
 			const url = new URL(search);
 			url.hostname = host;
 			const res = await fetch(url, {
-				signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+				signal: AbortSignal.any([signal, AbortSignal.timeout(2200)]),
 				headers: { "Accept-Language": "ru,en;q=0.8" },
 			});
 			if (res.ok) {
-				const html = await res.text();
-				const id = firstVideo(html);
-				if (id)
-					return {
-						url: `https://www.youtube.com/watch?v=${id}`,
-						text: "Видео открыто.",
-					};
-			}
+				const id = firstVideo(await res.text());
+				if (id) return { url: watchUrl(id).href, fallback: false };
+			} else void res.body?.cancel().catch(() => {});
 		} catch {
 			signal.throwIfAborted();
 		}
 	}
-	return {
-		url: search.href,
-		text: "Открыл результаты поиска. Прямую ссылку получить не удалось.",
-	};
+	signal.throwIfAborted();
+	return { url: search.href, fallback: true };
 }

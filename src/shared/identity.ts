@@ -24,11 +24,56 @@ function fold(word: string) {
 	return word.toLowerCase().replaceAll("ё", "е");
 }
 
+// ASR can switch alphabets within a single Russian utterance.
+const letters: Record<string, string> = {
+	а: "a",
+	б: "b",
+	в: "v",
+	г: "g",
+	д: "d",
+	е: "e",
+	ж: "zh",
+	з: "z",
+	и: "i",
+	й: "y",
+	к: "k",
+	л: "l",
+	м: "m",
+	н: "n",
+	о: "o",
+	п: "p",
+	р: "r",
+	с: "s",
+	т: "t",
+	у: "u",
+	ф: "f",
+	х: "kh",
+	ц: "ts",
+	ч: "ch",
+	ш: "sh",
+	щ: "shch",
+	ъ: "",
+	ы: "y",
+	ь: "",
+	э: "e",
+	ю: "yu",
+	я: "ya",
+};
+function pronunciation(word: string) {
+	return (
+		fold(word).replace(/[а-я]/gu, (letter) => letters[letter]) || fold(word)
+	);
+}
+
 export function wakeNames(name: string, alias: string): string[] {
 	const names = [name, alias].filter(Boolean);
+	if (names.some((value) => ["maksa", "maxa"].includes(pronunciation(value))))
+		names.push("Макса", "Maxa", "Макс", "Max");
 	const defaultVariants = ["jarvis", "джарвис"];
 	if (defaultVariants.includes(fold(name)))
 		names.push(fold(name) === "jarvis" ? "Джарвис" : "Jarvis");
+	if (["assistant", "ассистент"].includes(fold(name)))
+		names.push(fold(name) === "assistant" ? "Ассистент" : "Assistant");
 	return [...new Map(names.map((value) => [fold(value), value])).values()];
 }
 
@@ -53,7 +98,7 @@ export function matchAddress(
 	const tokens = words(text);
 	if (!tokens.length) return null;
 	const variants = names
-		.map((name) => words(name).map((match) => fold(match[0])))
+		.map((name) => words(name).map((match) => pronunciation(match[0])))
 		.filter((name) => name.length)
 		.sort((left, right) => right.length - left.length);
 	const offsets = greetings.has(fold(tokens[0][0])) ? [0, 1] : [0];
@@ -61,7 +106,9 @@ export function matchAddress(
 		for (const name of variants) {
 			if (
 				!name.every(
-					(word, index) => fold(tokens[offset + index]?.[0] ?? "") === word,
+					(word, index) =>
+						Boolean(tokens[offset + index]) &&
+						pronunciation(tokens[offset + index][0]) === word,
 				)
 			)
 				continue;

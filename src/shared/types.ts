@@ -21,6 +21,8 @@ export interface Settings {
 	autostart: boolean;
 	notifications: boolean;
 	memoryEnabled: boolean;
+	historyEnabled: boolean;
+	autoMove: boolean;
 	microphone: string;
 	output: string;
 	voiceId: string;
@@ -28,6 +30,7 @@ export interface Settings {
 	sensitivity: number;
 	size: "compact" | "regular" | "large";
 	model: string;
+	modelMode: "auto" | "local" | "cloud";
 	roots: string[];
 }
 

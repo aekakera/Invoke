@@ -4,7 +4,7 @@ import type { Settings } from "../shared/types.js";
 export const defaults: Settings = {
 	name: DEFAULT_NAME,
 	wakeAlias: "",
-	wakeEnabled: false,
+	wakeEnabled: true,
 	muted: false,
 	speak: true,
 	dnd: false,
@@ -12,6 +12,8 @@ export const defaults: Settings = {
 	autostart: false,
 	notifications: true,
 	memoryEnabled: true,
+	historyEnabled: true,
+	autoMove: true,
 	microphone: "",
 	output: "",
 	voiceId: "",
@@ -19,6 +21,7 @@ export const defaults: Settings = {
 	sensitivity: 1,
 	size: "regular",
 	model: "",
+	modelMode: "auto",
 	roots: [],
 };
 
@@ -31,6 +34,8 @@ const switches = [
 	"autostart",
 	"notifications",
 	"memoryEnabled",
+	"historyEnabled",
+	"autoMove",
 ] as const;
 const strings = ["microphone", "output", "voiceId", "model"] as const;
 
@@ -38,7 +43,10 @@ export function updateSettings(previous: Settings, patch: unknown): Settings {
 	if (!patch || typeof patch !== "object") return previous;
 	const input = patch as Record<string, unknown>;
 	const next = { ...previous };
-	if ("name" in input) next.name = cleanName(input.name);
+	if ("name" in input) {
+		next.name = cleanName(input.name);
+		if (next.name !== previous.name) next.wakeAlias = "";
+	}
 	if ("wakeAlias" in input)
 		next.wakeAlias = input.wakeAlias === "" ? "" : cleanName(input.wakeAlias);
 	for (const field of switches)
@@ -46,6 +54,12 @@ export function updateSettings(previous: Settings, patch: unknown): Settings {
 	for (const field of strings)
 		if (typeof input[field] === "string")
 			next[field] = input[field].trim().slice(0, 256);
+	if (
+		input.modelMode === "auto" ||
+		input.modelMode === "local" ||
+		input.modelMode === "cloud"
+	)
+		next.modelMode = input.modelMode;
 	if (next.voiceId && !/^[a-f0-9]{32}$/i.test(next.voiceId))
 		throw new Error("Укажите 32-символьный Voice ID из Fish Audio.");
 	if (typeof input.speed === "number" && Number.isFinite(input.speed))
