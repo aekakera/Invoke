@@ -88,8 +88,7 @@ public static class JarvisAudio {
         @{text='Передал Windows команду запуска приложения из меню Пуск.'} | ConvertTo-Json -Compress
         exit
     }
-    Add-Type -AssemblyName Accessibility
-    Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','Accessibility.dll' -TypeDefinition @'
+    $native = @'
 using System;
 using System.Runtime.InteropServices;
 public static class JarvisUI {
@@ -144,6 +143,12 @@ public static class JarvisUI {
             SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) == input.Length;
     }
 
+    /* Browser accessibility methods */
+}
+'@
+    if ($request.action -eq 'youtube_recommendation') {
+        Add-Type -AssemblyName Accessibility
+        $browserAccessibility = @'
     [DllImport("oleacc.dll")]
     static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid,
         [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
@@ -257,12 +262,20 @@ public static class JarvisUI {
         return null;
     }
 
-}
 '@
+        Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','Accessibility.dll' -TypeDefinition ($native.Replace('/* Browser accessibility methods */',$browserAccessibility))
+    } else {
+        Add-Type -TypeDefinition $native
+    }
     function Get-Windows {
+        $processes = @{}
         foreach ($entry in [JarvisUI]::List()) {
-            $process = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
-            if ($process -and $entry.ProcessId -ne $request.assistantPid -and $process.ProcessName -notmatch '^(ShellExperienceHost|TextInputHost)$') {
+            if ($entry.ProcessId -eq $request.assistantPid) { continue }
+            if (!$processes.ContainsKey($entry.ProcessId)) {
+                $processes[$entry.ProcessId] = Get-Process -Id $entry.ProcessId -ErrorAction SilentlyContinue
+            }
+            $process = $processes[$entry.ProcessId]
+            if ($process -and $process.ProcessName -notmatch '^(ShellExperienceHost|TextInputHost)$') {
                 [pscustomobject]@{ ProcessName=$process.ProcessName; Id=$entry.ProcessId; MainWindowTitle=$entry.Title; MainWindowHandle=$entry.Handle }
             }
         }
