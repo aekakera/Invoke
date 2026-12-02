@@ -15,6 +15,11 @@ export interface AgentRequest {
 	web: boolean;
 	search: boolean;
 	screen: boolean;
+	desktop?: boolean;
+	window?: string;
+	windowImage?: boolean;
+	button?: string;
+	output?: string;
 }
 type Observation = {
 	action: string;
@@ -41,6 +46,25 @@ export function agentRequest(input: string): AgentRequest | undefined {
 	const explicit = agentPrefix.test(input);
 	const goal = input.replace(agentPrefix, "").trim();
 	if (!goal || /^(?:не\s|никогда\s|don't\s|do not\s)/iu.test(goal)) return;
+	const outputMatch =
+		/(?:сохрани|запиши)\s+(?:[^!?;\n]*?\s+)?(?:в (?:файл\s+)?|как\s+)(?:[«"]([^»"]+\.txt)[»"]|([^,;!?\n«»"]+?\.txt))(?=[\s.!?…]*$)/iu.exec(
+			goal,
+		);
+	const output = (outputMatch?.[1] || outputMatch?.[2])?.trim();
+	const window = /(?:в окне|окно)\s+[«"]([^»"]+)[»"]/iu.exec(goal)?.[1]?.trim();
+	const windowImage = Boolean(
+		window && /(?:посмотри|опиши|снимок|видно|написано)/iu.test(goal),
+	);
+	const desktop = Boolean(
+		window ||
+			/(?:окна|окнах)\s+(?:windows|на компьютере)|(?:список|названия)\s+(?:открытых\s+)?окон|какие окна открыты/iu.test(
+				goal,
+			),
+	);
+	const button =
+		/(?:нажми|кликни)(?:\s+(?:на|по))?(?:\s+кнопк[уе])?\s+[«"]([^»"]+)[»"]/iu
+			.exec(goal)?.[1]
+			?.trim();
 	const urls = [
 		...new Set(
 			[...goal.matchAll(/https?:\/\/[^\s«»"<>]+/giu)].map(([url]) =>
@@ -62,9 +86,10 @@ export function agentRequest(input: string): AgentRequest | undefined {
 		);
 	if (
 		!explicit &&
+		!output &&
 		(!researchVerb.test(goal) ||
 			!chained ||
-			(!wantsWeb && !wantsFiles && !urls.length))
+			(!wantsWeb && !wantsFiles && !desktop && !urls.length))
 	)
 		return;
 	const fileRefs =
@@ -74,9 +99,11 @@ export function agentRequest(input: string): AgentRequest | undefined {
 			? []
 			: [
 					...new Set(
-						[...goal.matchAll(fileRefs)].map((match) =>
-							(match[1] || match[2]).trim(),
-						),
+						[
+							...goal
+								.slice(0, outputMatch?.index ?? goal.length)
+								.matchAll(fileRefs),
+						].map((match) => (match[1] || match[2]).trim()),
 					),
 				].slice(0, 3);
 	const bareSite = goal.match(
@@ -96,7 +123,19 @@ export function agentRequest(input: string): AgentRequest | undefined {
 		/(?:на экране|посмотр\p{L}* экран|снимок экрана|текст на экране|\bscreen\b)/iu.test(
 			goal,
 		) && !/не\s+(?:снимай|читай|смотри)/iu.test(goal);
-	return { goal, files, urls: web ? urls : [], web, search, screen };
+	return {
+		goal,
+		files,
+		urls: web ? urls : [],
+		web,
+		search,
+		screen,
+		desktop,
+		window,
+		windowImage,
+		button,
+		output,
+	};
 }
 
 const words = (value: string) =>
@@ -135,14 +174,21 @@ export async function research(
 				"browser_links",
 				"browser_follow",
 				...(request.search ? ["browser_search" as const] : []),
+				...(request.button && !request.window
+					? (["browser_buttons", "browser_click"] as const)
+					: []),
+				...(/прокрут|пролист/iu.test(request.goal)
+					? ["browser_scroll" as const]
+					: []),
 			]
 		: [];
+	if (request.window && request.button) allowed.push("ui_inspect", "ui_click");
 	let count = 0;
 	let visibleLinkCount = 0;
-	const searchGoal = [...request.files, ...request.urls].reduce(
-		(goal, item) => goal.replaceAll(item, ""),
-		request.goal,
-	);
+	const readLimit = request.output ? maxSteps - 1 : maxSteps;
+	const searchGoal = [...request.files, ...request.urls, request.output ?? ""]
+		.filter(Boolean)
+		.reduce((goal, item) => goal.replaceAll(item, ""), request.goal);
 	const goalWords = new Set(words(searchGoal));
 	const add = (action: string, text: string, source?: Evidence) => {
 		observations.push({
@@ -180,8 +226,9 @@ export async function research(
 	}
 	async function run(step: ToolCall) {
 		signal.throwIfAborted();
-		if (count >= maxSteps) return;
-		const key = `${step.action}\0${step.argument}`;
+		if (count >= (step.action === "create_text_file" ? maxSteps : readLimit))
+			return;
+		const key = `${step.action}\0${step.argument}\0${step.target ?? ""}`;
 		if (
 			attempted.has(key) &&
 			!["browser_read", "browser_links"].includes(step.action)
@@ -194,7 +241,13 @@ export async function research(
 		}
 		attempted.add(key);
 		if (
-			["browser_open", "browser_follow", "browser_search"].includes(step.action)
+			[
+				"browser_open",
+				"browser_follow",
+				"browser_search",
+				"browser_click",
+				"browser_scroll",
+			].includes(step.action)
 		)
 			visibleLinkCount = 0;
 		const event = { action: step.action, index: ++count, total: 0 };
@@ -202,7 +255,14 @@ export async function research(
 		try {
 			const result = await execute(step, signal);
 			await record(step.action, result);
-			if (["browser_open", "browser_follow"].includes(step.action)) {
+			if (
+				[
+					"browser_open",
+					"browser_follow",
+					"browser_click",
+					"browser_scroll",
+				].includes(step.action)
+			) {
 				try {
 					await record(
 						"browser_read",
@@ -222,6 +282,7 @@ export async function research(
 				phase: "settled",
 				status: result.status ?? "verified",
 			});
+			return result;
 		} catch (error) {
 			signal.throwIfAborted();
 			progress({ ...event, phase: "failed" });
@@ -237,6 +298,18 @@ export async function research(
 			await run({ action: "read_document", argument: file });
 	}
 	if (request.screen) await run({ action: "analyze_screen", argument: "" });
+	if (request.desktop) {
+		if (request.window) {
+			if (request.windowImage)
+				await run({ action: "analyze_window", argument: request.window });
+			if (!request.windowImage || request.button)
+				await run({
+					action: "ui_inspect",
+					argument: "",
+					target: request.window,
+				});
+		} else await run({ action: "window_list", argument: "" });
+	}
 	for (const url of request.urls)
 		await run({ action: "browser_open", argument: url });
 	if (request.web && !request.urls.length && !request.search)
@@ -244,10 +317,10 @@ export async function research(
 	let answer = "";
 	let modelFailures = 0;
 	const guidance =
-		"Если для задачи нужно продолжить работу в браузере, вызови один инструмент и дождись результата. Для browser_follow найди в последнем списке browser_links название нужной ссылки и передай её номер. Для поиска используй только слова из цели пользователя. Когда прочитал нужную информацию, ответь по полученным наблюдениям. Укажи, какие данные остались недоступны.";
+		"Если нужен следующий шаг, вызови один инструмент и дождись результата. Для browser_follow используй номер из последнего списка ссылок. Для поиска используй слова цели пользователя. Для клика укажи только кнопку из запроса, проверенную инструментом. Когда данных достаточно, ответь по наблюдениям. Укажи, какие данные остались недоступны.";
 	for (
 		let round = 0;
-		allowed.length && count < maxSteps && round < 5;
+		allowed.length && count < readLimit && round < 5;
 		round++
 	) {
 		let next: ChatResult;
@@ -267,7 +340,7 @@ export async function research(
 			continue;
 		}
 		if (next.kind === "text") {
-			if (sources.some((source) => source.kind === "web")) {
+			if (!request.web || sources.some((source) => source.kind === "web")) {
 				answer = next.text;
 				break;
 			}
@@ -279,7 +352,7 @@ export async function research(
 			if (
 				request.search &&
 				initialQuery &&
-				!attempted.has(`browser_search\0${initialQuery}`)
+				!attempted.has(`browser_search\0${initialQuery}\0`)
 			)
 				await run({
 					action: "browser_search",
@@ -325,12 +398,45 @@ export async function research(
 			);
 			continue;
 		}
-		await run({ action: step.action, argument: step.argument });
+		const desktopStep =
+			step.action === "ui_inspect" || step.action === "ui_click";
+		const click = step.action === "ui_click" || step.action === "browser_click";
+		if (
+			click &&
+			(!request.button ||
+				step.argument.trim().toLowerCase() !== request.button.toLowerCase())
+		) {
+			add(step.action, "Используй название кнопки из текущего запроса.");
+			continue;
+		}
+		if (click) {
+			const inspection = desktopStep ? "ui_inspect" : "browser_buttons";
+			const visible = observations.findLast(
+				(item) => item.action === inspection,
+			);
+			if (
+				!visible?.text
+					.toLowerCase()
+					.includes(step.argument.trim().toLowerCase())
+			) {
+				await run({
+					action: inspection,
+					argument: "",
+					target: desktopStep ? request.window : undefined,
+				});
+				continue;
+			}
+		}
+		await run({
+			action: step.action,
+			argument: step.argument,
+			target: desktopStep ? request.window : undefined,
+		});
 	}
 	if (!answer) {
 		if (
 			!sources.length &&
-			(request.web || request.screen || request.files.length)
+			(request.web || request.screen || request.files.length || request.desktop)
 		) {
 			const errors = observations
 				.filter((item) => item.text.startsWith("Сбой действия:"))
@@ -357,8 +463,21 @@ export async function research(
 		request.web && !sources.some((source) => source.kind === "web")
 			? "\n\nВеб-источники для этой задачи получить не удалось."
 			: "";
+	const details = answer + missingWeb + evidenceLines(sources);
+	const saved = request.output
+		? await run({
+				action: "create_text_file",
+				argument: details,
+				target: request.output,
+			})
+		: undefined;
+	const fileNote = request.output
+		? saved?.artifact
+			? `\n\n${saved.text}`
+			: "\n\nНе удалось сохранить TXT. Проверьте путь и имя файла."
+		: "";
 	return {
-		text: answer + missingWeb + evidenceLines(sources),
+		text: details + fileNote,
 		spoken:
 			answer.length < 330 && !missingWeb
 				? answer

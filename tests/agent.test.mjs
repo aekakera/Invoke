@@ -132,3 +132,80 @@ test("normal browser and file commands remain direct", () => {
 	]);
 	assert.ok(!agentRequest("Как дела?"));
 });
+
+test("agent saves a researched answer using the requested name and verified source", async () => {
+	const url = "https://example.test/guide";
+	const request = agentRequest(
+		`Агент: открой ${url} и сохрани краткий итог в файл «итог.txt»`,
+	);
+	assert.equal(request.output, "итог.txt");
+	assert.deepEqual(request.files, []);
+	const calls = [];
+	const result = await research(
+		request,
+		undefined,
+		signal,
+		async (step) => {
+			calls.push(step);
+			if (step.action === "browser_open") return { text: "Открыл страницу" };
+			if (step.action === "browser_read")
+				return {
+					text: "Код 2149",
+					source: { kind: "web", title: "Инструкция", url },
+				};
+			assert.equal(step.action, "create_text_file");
+			assert.equal(step.target, "итог.txt");
+			assert.ok(step.argument.includes("2149") && step.argument.includes(url));
+			return { text: "Создал файл итог.txt", artifact: "итог.txt" };
+		},
+		async (_, context) => {
+			assert.ok(
+				context.observations.some((observation) => observation.url === url),
+			);
+			return { kind: "text", text: "Код 2149." };
+		},
+		() => {},
+	);
+	assert.deepEqual(
+		calls.map((call) => call.action),
+		["browser_open", "browser_read", "create_text_file"],
+	);
+	assert.match(result.text, /Создал файл итог.txt/u);
+});
+
+test("agent binds a click to the requested and inspected Windows window", async () => {
+	const request = agentRequest(
+		"Агент: проверь кнопки в окне «Тест Windows» и нажми «Применить»",
+	);
+	const calls = [];
+	let turns = 0;
+	await research(
+		request,
+		undefined,
+		signal,
+		async (step) => {
+			calls.push(step);
+			return step.action === "ui_inspect"
+				? { text: "Button: Применить" }
+				: { text: "Нажатие передано" };
+		},
+		async () => {
+			if (++turns > 2) return { kind: "text", text: "Готово." };
+			return {
+				kind: "plan",
+				steps: [
+					{
+						action: "ui_click",
+						argument: turns === 1 ? "Другая кнопка" : "Применить",
+						target: "Другое окно",
+					},
+				],
+			};
+		},
+		() => {},
+	);
+	assert.deepEqual(calls, [
+		{ action: "ui_inspect", argument: "", target: "Тест Windows" },
+		{ action: "ui_click", argument: "Применить", target: "Тест Windows" },
+	]);
+});

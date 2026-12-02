@@ -3,10 +3,18 @@ const youtubeNames =
 const youtubeSuffix =
 	/(?:^|\s+)(?:(?:на|в|on)\s+)?(?:youtube|you tube|ютуб|ютуп|утуп|ютьюб)[аеуы]?[\s.!?]*$/iu;
 const videoNoun = "(?:видео|ролик|клип|video)(?![\\p{L}\\p{N}])";
+const videoWord = new RegExp(`(?<![\\p{L}\\p{N}])${videoNoun}`, "iu");
+const recommendation =
+	/(?:из|среди|в)\s+(?:(?:моих|моей|моём|моем|своих)\s+)?(?:р[еэ]к[оа]м+[еиэ]нд\p{L}*|лент[ые])|\b(?:my|home)\s+recommendations?\b/iu;
 const videoId = /^[\w-]{11}$/u;
 const publicVideo = "jNQXAC9IVRw"; // "Me at the zoo", a short, public video.
+export const youtubeHome = "https://www.youtube.com/";
 const watchUrl = (id: string) =>
 	new URL(`https://www.youtube.com/watch?v=${id}`);
+
+export function youtubeWatch(id: string) {
+	return videoId.test(id) ? watchUrl(id).href : undefined;
+}
 
 export function youtubeLink(value: string) {
 	if (!URL.canParse(value)) return;
@@ -32,16 +40,28 @@ export function youtubeLink(value: string) {
 	if (candidate && videoId.test(candidate)) return watchUrl(candidate);
 }
 
-export function videoIntent(
-	command: string,
-):
-	| { action: "play_video" | "search_video" | "open_site"; argument: string }
+export function videoIntent(command: string):
+	| {
+			action:
+				| "play_video"
+				| "play_recommendation"
+				| "search_video"
+				| "open_site";
+			argument: string;
+	  }
 	| undefined {
 	const parts = command.match(
 		/^(открой|откройте|включи|покажи|найди|поищи|запусти|посмотри|play|open|watch|find|search for)\s+(.+)$/iu,
 	);
 	if (!parts) return;
 	const requested = parts[2].replace(/^(?:мне|для меня|me)\s+/iu, "");
+	if (
+		videoWord.test(requested) &&
+		(recommendation.test(requested) ||
+			(youtubeNames.test(requested) &&
+				/(?:на|с)\s+главно(?:й|ю)(?!\p{L})/iu.test(requested)))
+	)
+		return { action: "play_recommendation", argument: "" };
 	const head = requested.replace(
 		/^(?:на|в|on)\s+(?:youtube|ютубе?|ютупе?|утупе?|ютьюбе?)\s+/iu,
 		"",
@@ -52,7 +72,7 @@ export function videoIntent(
 		/^(?:youtube|you tube|ютуб|ютуп|утуп|ютьюб)(?:\.com)?$/iu.test(head) &&
 		/^(открой|откройте|open|запусти)$/iu.test(parts[1])
 	)
-		return { action: "open_site", argument: "https://www.youtube.com/" };
+		return { action: "open_site", argument: youtubeHome };
 	const match = head.match(
 		new RegExp(
 			`^(?:(любое|любой|первое|первый|any|a)\\s+)?${videoNoun}\\s*(.*)$`,

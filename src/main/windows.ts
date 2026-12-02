@@ -7,6 +7,8 @@ import type { ToolAction } from "./harness.js";
 type WindowAction =
 	| Extract<ToolAction, `window_${string}` | `ui_${string}`>
 	| "launch_installed"
+	| "window_handle"
+	| "youtube_recommendation"
 	| "volume";
 
 export async function desktopAction(
@@ -20,6 +22,7 @@ export async function desktopAction(
 	if (
 		action !== "window_list" &&
 		action !== "launch_installed" &&
+		action !== "youtube_recommendation" &&
 		action !== "volume" &&
 		!target.trim()
 	)

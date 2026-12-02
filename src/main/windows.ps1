@@ -88,7 +88,8 @@ public static class JarvisAudio {
         @{text='Передал Windows команду запуска приложения из меню Пуск.'} | ConvertTo-Json -Compress
         exit
     }
-    Add-Type -TypeDefinition @'
+    Add-Type -AssemblyName Accessibility
+    Add-Type -ReferencedAssemblies 'System.dll','System.Core.dll','Accessibility.dll' -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class JarvisUI {
@@ -111,6 +112,8 @@ public static class JarvisUI {
         return windows.ToArray();
     }
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hwnd, WindowVisitor visitor, IntPtr data);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, System.Text.StringBuilder text, int length);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hwnd, int show);
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr hwnd);
@@ -140,6 +143,120 @@ public static class JarvisUI {
         return input.Length > 0 && GetForegroundWindow() == window &&
             SendInput((uint)input.Length, input, Marshal.SizeOf(typeof(Input))) == input.Length;
     }
+
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleObjectFromWindow(IntPtr window, uint id, ref Guid iid,
+        [MarshalAs(UnmanagedType.Interface)] out Accessibility.IAccessible accessible);
+    [DllImport("oleacc.dll")]
+    static extern int AccessibleChildren(Accessibility.IAccessible parent, int first, int count,
+        [Out, MarshalAs(UnmanagedType.LPArray, ArraySubType=UnmanagedType.Struct, SizeParamIndex=2)] object[] children, out int returned);
+
+    private sealed class AccessibleNode {
+        internal Accessibility.IAccessible Element;
+        internal object Child;
+        internal AccessibleNode(Accessibility.IAccessible element, object child) {
+            Element=element; Child=child;
+        }
+        internal int Role { get { var value=Element.get_accRole(Child); return value is int ? (int)value : 0; } }
+        internal string Value { get { return Element.get_accValue(Child); } }
+        internal bool Visible {
+            get { var value=Element.get_accState(Child); return !(value is int) || ((int)value & 0x18001) == 0; }
+        }
+        internal bool Overlaps(AccessibleNode parent) {
+            int x,y,w,h,px,py,pw,ph;
+            Element.accLocation(out x,out y,out w,out h,Child);
+            parent.Element.accLocation(out px,out py,out pw,out ph,parent.Child);
+            return w > 0 && h > 0 && pw > 0 && ph > 0 && x < (long)px+pw &&
+                y < (long)py+ph && (long)x+w > px && (long)y+h > py;
+        }
+        internal void AddChildren(System.Collections.Generic.Queue<AccessibleNode> pending) {
+            if (!(Child is int) || (int)Child != 0) return;
+            int count=Math.Min(Element.accChildCount,180), returned;
+            if (count < 1) return;
+            var children=new object[count];
+            if (AccessibleChildren(Element,0,count,children,out returned)<0) return;
+            for (int i=0;i<returned;i++) {
+                var child=children[i] as Accessibility.IAccessible;
+                if (child!=null) pending.Enqueue(new AccessibleNode(child,0));
+                else if (children[i] is int) pending.Enqueue(new AccessibleNode(Element,children[i]));
+            }
+        }
+    }
+
+    private static readonly System.Collections.Generic.HashSet<IntPtr> detectedRenderers = new System.Collections.Generic.HashSet<IntPtr>();
+    private static System.Collections.Generic.Queue<AccessibleNode> BrowserRoots(IntPtr window) {
+        var queue=new System.Collections.Generic.Queue<AccessibleNode>();
+        var iid=new Guid("618736e0-3c3d-11cf-810c-00aa00389b71");
+        Accessibility.IAccessible element;
+        EnumChildWindows(window,delegate(IntPtr child, IntPtr unused) {
+            var name=new System.Text.StringBuilder(80);
+            GetClassName(child,name,name.Capacity);
+            if (IsWindowVisible(child) && name.ToString()=="Chrome_RenderWidgetHostHWND") {
+                // Chromium detects assistive clients through WM_GETOBJECT and a name query.
+                if (detectedRenderers.Add(child)) {
+                    UIntPtr response;
+                    SendMessageTimeout(child,0x003D,UIntPtr.Zero,(IntPtr)1,2,500,out response);
+                }
+                if (AccessibleObjectFromWindow(child,unchecked((uint)-4),ref iid,out element)>=0 && element!=null) {
+                    try { element.get_accName(0); element.get_accDescription(0); } catch (COMException) {}
+                    queue.Enqueue(new AccessibleNode(element,0));
+                }
+            }
+            return queue.Count<8;
+        },IntPtr.Zero);
+        if (AccessibleObjectFromWindow(window,unchecked((uint)-4),ref iid,out element)>=0 && element!=null)
+            queue.Enqueue(new AccessibleNode(element,0));
+        return queue;
+    }
+
+    private static AccessibleNode YouTubeDocument(IntPtr window, string path) {
+        var pending=BrowserRoots(window);
+        for (int i=0;pending.Count>0 && i<300;i++) {
+            var node=pending.Dequeue();
+            try {
+                if (!node.Visible) continue;
+                Uri url;
+                if (node.Role==15) {
+                    node.Element.get_accName(node.Child);
+                    if (YouTubeUrl(node.Value,out url) && url.AbsolutePath==path) return node;
+                }
+                node.AddChildren(pending);
+            } catch (COMException) {}
+        }
+        return null;
+    }
+
+    private static bool YouTubeUrl(string value, out Uri url) {
+        return Uri.TryCreate(value,UriKind.Absolute,out url) && url.Scheme=="https" &&
+            url.IsDefaultPort && url.UserInfo.Length==0 &&
+            (url.Host=="www.youtube.com" || url.Host=="youtube.com" || url.Host=="m.youtube.com");
+    }
+
+    private static string VideoId(Uri url) {
+        var match=System.Text.RegularExpressions.Regex.Match(url.Query,@"[?&]v=([a-zA-Z0-9_-]{11})(?:&|$)");
+        return match.Success ? match.Groups[1].Value : null;
+    }
+
+    public static string FindYouTubeRecommendation(IntPtr window) {
+        var document=YouTubeDocument(window,"/");
+        if (document==null) return null;
+        var pending=new System.Collections.Generic.Queue<AccessibleNode>();
+        document.AddChildren(pending);
+        for (int i=0;pending.Count>0 && i<850;i++) {
+            var node=pending.Dequeue();
+            try {
+                if (!node.Visible) continue;
+                Uri link;
+                if (node.Role==30 && YouTubeUrl(node.Value,out link) && link.AbsolutePath=="/watch" && node.Overlaps(document)) {
+                    var video=VideoId(link);
+                    if (video!=null) return video;
+                }
+                node.AddChildren(pending);
+            } catch (COMException) {}
+        }
+        return null;
+    }
+
 }
 '@
     function Get-Windows {
@@ -151,6 +268,28 @@ public static class JarvisUI {
         }
     }
     $windows = @(Get-Windows)
+    if ($request.action -eq 'youtube_recommendation') {
+        $wait = $request.argument -eq 'wait'
+        $seconds = if ($wait) { 7 } else { 1.2 }
+        $until = [DateTime]::UtcNow.AddSeconds($seconds)
+        do {
+            $browsers = @($windows | Where-Object {
+                $_.ProcessName -in @('msedge','chrome','brave','vivaldi','firefox','opera','chromium','browser','waterfox') -and
+                $_.MainWindowTitle -match '\bYouTube\b' -and ![JarvisUI]::IsIconic($_.MainWindowHandle)
+            } | Select-Object -First 4)
+            foreach ($browser in $browsers) {
+                $browserHandle = $browser.MainWindowHandle
+                $video = [JarvisUI]::FindYouTubeRecommendation($browserHandle)
+                if (!$video) { continue }
+                @{text=$video} | ConvertTo-Json -Compress
+                exit
+            }
+            Start-Sleep -Milliseconds 400
+            $windows = @(Get-Windows)
+        } while ([DateTime]::UtcNow -lt $until)
+        @{text='not_found'} | ConvertTo-Json -Compress
+        exit
+    }
     if ($request.action -eq 'window_list') {
         $names = @($windows | Select-Object -First 24 | ForEach-Object { "$($_.ProcessName) | $($_.MainWindowTitle)" })
         if (!$names.Count) { $names = @('Нет открытых окон.') }
@@ -178,6 +317,15 @@ public static class JarvisUI {
     if ($matches.Count -ne 1) { throw 'Укажи точный заголовок одного открытого окна.' }
     $window = $matches[0]
     $handle = $window.MainWindowHandle
+    if ($request.action -eq 'window_handle') {
+        if ([JarvisUI]::IsIconic($handle)) {
+            [void][JarvisUI]::ShowWindowAsync($handle,9)
+            for ($n=0; $n -lt 8 -and [JarvisUI]::IsIconic($handle); $n++) { Start-Sleep -Milliseconds 50 }
+        }
+        if ([JarvisUI]::IsIconic($handle)) { throw 'Не удалось восстановить окно для снимка.' }
+        @{text=$handle.ToInt64().ToString()} | ConvertTo-Json -Compress
+        exit
+    }
     if ($request.action -eq 'window_state') {
         $states = @{minimize=6;maximize=3;restore=9}
         if (!$states.ContainsKey([string]$request.argument)) { throw 'Неизвестное состояние окна.' }

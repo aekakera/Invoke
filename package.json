@@ -1,7 +1,7 @@
 {
   "name": "invoke",
   "productName": "Invoke",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "description": "Голосовой ассистент для Windows",
   "private": true,
   "type": "module",
@@ -31,12 +31,14 @@
     "files": [
       "dist/**/*",
       "ui/**/*",
+      "!ui/how-are-you.mp3",
       "src/main/windows.ps1",
       "package.json"
     ],
     "win": {
       "target": "nsis",
       "icon": "build/icon.ico",
+      "extraResources": [{ "from": "build/icon.ico", "to": "invoke.ico" }],
       "signExecutable": false
     },
     "nsis": {

@@ -19,6 +19,7 @@ import type { LocalAccess } from "./local-model.js";
 import { toolSchema } from "./tools.js";
 import type { Store } from "./store.js";
 import type { Message } from "../shared/types.js";
+import { gigaChat4 } from "../shared/cloudru.js";
 
 type CallTool = (call: ToolCall, signal: AbortSignal) => Promise<ToolResult>;
 interface Events {
@@ -35,6 +36,7 @@ const safeSpeech = new Set<ToolAction>([
 	"browser_click",
 	"browser_back",
 	"play_video",
+	"play_recommendation",
 	"search_video",
 	"open_app",
 	"volume",
@@ -100,7 +102,7 @@ export async function answer(
 	const normalized = normalize(goal);
 	const short = !attached && shortConversation.test(normalized);
 	const privateResearch = Boolean(
-		attached || agent?.screen || agent?.files.length,
+		attached || agent?.screen || agent?.desktop || agent?.files.length,
 	);
 	const previous =
 		/^(?:что я (?:только что |последним )?(?:сказал[аи]?|спросил[аи]?|просил[аи]?)|какой был мой последний запрос|what did i (?:just )?(?:say|ask))$/u.test(
@@ -164,6 +166,7 @@ export async function answer(
 		const preferVision = Boolean(attachment?.image && local?.vision);
 		const localOnly =
 			settings.modelMode === "local" ||
+			(preferVision && settings.model === gigaChat4) ||
 			(settings.modelMode === "auto" &&
 				localCanRead &&
 				(privateSource || preferVision));
@@ -245,7 +248,26 @@ export async function answer(
 		}
 	}
 	let reply: string;
-	if (agent && (attached || agent.web || agent.screen || agent.files.length)) {
+	const direct =
+		intent.kind === "actions" &&
+		intent.steps.some(({ action }) =>
+			[
+				"play_recommendation",
+				"create_text_file",
+				"browser_type",
+				"browser_click",
+				"browser_scroll",
+				"ui_click",
+				"ui_type",
+			].includes(action),
+		);
+	if (
+		agent &&
+		(attached ||
+			agent.output ||
+			(!direct &&
+				(agent.web || agent.screen || agent.desktop || agent.files.length)))
+	) {
 		usedTools = true;
 		const outcome = await research(
 			agent,

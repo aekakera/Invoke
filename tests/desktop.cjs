@@ -19,6 +19,9 @@ const out = path.join(project, ".local", "qa"),
 fs.mkdirSync(out, { recursive: true });
 fs.mkdirSync(docs, { recursive: true });
 app.setPath("userData", fs.mkdtempSync(path.join(out, "profile-")));
+const testDesktop = path.join(app.getPath("userData"), "desktop");
+fs.mkdirSync(testDesktop, { recursive: true });
+app.setPath("desktop", testDesktop);
 process.env.LOCALAPPDATA = fs.mkdtempSync(path.join(out, "local-data-"));
 app.setAppPath(root);
 process.env.FISH_API_KEY = "test-fixture";
@@ -137,7 +140,7 @@ async function checkReaderAndBrowser(ask, js) {
 		response.setHeader("Content-Type", "text/html; charset=utf-8");
 		if (request.url === "/details")
 			response.end(
-				"<!doctype html><title>Страница инструкции</title><article><h1>Инструкция</h1><p>BROWSER_SECTION_8251</p><button onclick=\"document.body.dataset.open='yes'\">Подробнее</button></article>",
+				"<!doctype html><title>Страница инструкции</title><article style='min-height:1800px'><h1>Инструкция</h1><p>BROWSER_SECTION_8251</p><label for='query'>Поиск</label><input id='query' type='search'><button onclick=\"document.body.dataset.open='yes'\">Подробнее</button></article>",
 			);
 		else
 			response.end(
@@ -173,6 +176,21 @@ async function checkReaderAndBrowser(ask, js) {
 			await page.executeJavaScript("document.body.dataset.open"),
 			"yes",
 		);
+		assert.match((await ask("Покажи поля в браузере")).answer.text, /Поиск/u);
+		assert.match(
+			(await ask("Введи «тестовый запрос» в поле «Поиск» в браузере")).answer
+				.text,
+			/Заполнил поле/u,
+		);
+		assert.equal(
+			await page.executeJavaScript("document.getElementById('query').value"),
+			"тестовый запрос",
+		);
+		assert.match(
+			(await ask("Прокрути страницу вниз")).answer.text,
+			/Прокрутил/u,
+		);
+		assert.ok(await page.executeJavaScript("window.scrollY > 0"));
 		assert.match(
 			(await ask("Что видно в браузере?")).answer.text,
 			/Изображение окна прочитано/u,
@@ -186,6 +204,14 @@ async function checkReaderAndBrowser(ask, js) {
 		);
 		assert.match(agent.answer.text, /8251/u);
 		assert.ok(agent.answer.text.includes(`${url}details`));
+		const report = await ask(
+			`Агент: открой ${url} и проверь инструкцию AGENT_FIXTURE_TASK и сохрани итог в «инструкция.txt»`,
+		);
+		assert.match(report.answer.text, /Создал файл/u);
+		assert.match(
+			fs.readFileSync(path.join(testDesktop, "инструкция.txt"), "utf8"),
+			/8251/u,
+		);
 		const browser = BrowserWindow.getAllWindows().find((window) =>
 			window.getTitle().includes("Invoke · Браузер"),
 		);
@@ -226,6 +252,16 @@ async function checkReaderAndBrowser(ask, js) {
 		await js("document.querySelector('#dialog .back').click()");
 		console.log(
 			"Browser navigation, page text, viewport vision, research loop and file attachment verified.",
+		);
+		const modelCalls = requests.length;
+		assert.match(
+			(await ask("Создай тхт файл с надписью максимка")).answer.text,
+			/Создал файл/u,
+		);
+		assert.equal(requests.length, modelCalls);
+		assert.equal(
+			fs.readFileSync(path.join(testDesktop, "Заметка.txt"), "utf8"),
+			"максимка",
 		);
 	} finally {
 		dialog.showOpenDialog = originalPicker;
@@ -289,6 +325,10 @@ $form.Add_Shown({ [void][QA.Fixture]::ShowWindow($form.Handle,5); $form.Activate
 				inspection.includes("Check"),
 			inspection,
 		);
+		assert.match(
+			(await ask(`Посмотри окно «${title}»`)).answer.text,
+			/Изображение окна прочитано/u,
+		);
 		try {
 			await ask(`Напечатай в «${title}» Test+42!`);
 		} catch (error) {
@@ -341,7 +381,8 @@ async function main() {
 			"document.querySelector('.ambient').getBoundingClientRect().height>innerHeight-4",
 		),
 	);
-	const footerAligned = () => js(`(() => {
+	const footerAligned = () =>
+		js(`(() => {
 		const bounds = selector => document.querySelector(selector).getBoundingClientRect();
 		const aligned = (a, b) => Math.abs(a - b) < 0.75;
 		const actions = bounds('.actions');
@@ -584,7 +625,8 @@ async function main() {
 	}
 	await js("document.getElementById('chat').click()");
 	await sleep(250);
-	const frost = () => js(`(() => {
+	const frost = () =>
+		js(`(() => {
 		const style = getComputedStyle(document.querySelector('.scene-frost'));
 		return [style.opacity, style.backgroundColor, style.backdropFilter];
 	})()`);

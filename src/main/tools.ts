@@ -1,14 +1,20 @@
 import { app, clipboard, desktopCapturer, screen, shell } from "electron";
-import { join } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { resolveVideo, videoSearch } from "./video.js";
+import {
+	resolveVideo,
+	videoSearch,
+	youtubeHome,
+	youtubeWatch,
+} from "./video.js";
 import { cpus, freemem, platform, release, totalmem } from "node:os";
-import { mkdir, opendir, writeFile } from "node:fs/promises";
+import { mkdir, opendir, realpath, stat, writeFile } from "node:fs/promises";
 import type { Store } from "./store.js";
 import { desktopAction } from "./windows.js";
 import type { Placement } from "./window-layout.js";
 import type { BrowserAction } from "./browser.js";
 import { readDocument, resolveDocument } from "./documents.js";
+import { createTextFile } from "./text-file.js";
 
 import { actions, type ToolCall, type ToolResult } from "./harness.js";
 export type { ToolCall, ToolResult } from "./harness.js";
@@ -18,7 +24,7 @@ export const toolSchema = (allowed: readonly ToolCall["action"][]) => ({
 	function: {
 		name: "desktop_action",
 		description:
-			"Perform a current, explicit request. browser_search uses a search query, browser_read accepts an optional search term, browser_links lists visible links and browser_follow uses an observed link number. play_video takes a topic, a watch link, or an empty string for any video. search_video opens YouTube search. open_site takes a web address. open_app takes a Start menu display name. ui_* and window_* need a named target window, except window_list. ui_click takes its exact control name or #AutomationId. window_state takes minimize, maximize, or restore. move_self moves only the assistant: left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, center, clear, stay or back. Optional target is a 1-based monitor number. timer takes seconds and a reminder.",
+			"Act on the user's current request. browser_search uses a query, browser_read takes an optional search term, browser_links and browser_buttons list controls, browser_follow takes an observed link number, browser_click takes the exact requested label and browser_scroll takes up or down. play_video takes a topic, a watch link, or an empty string. search_video opens YouTube search. open_site takes a web address. open_app takes a Start menu name. ui_* and window_* take a named target window, except window_list. ui_click takes the exact label or #AutomationId. window_state takes minimize, maximize, or restore. move_self takes left, right, top, bottom, top_left, top_right, bottom_left, bottom_right, center, clear, stay or back with an optional 1-based monitor target. timer takes seconds and a reminder.",
 		parameters: {
 			type: "object",
 			properties: {
@@ -44,6 +50,7 @@ export interface ToolEnvironment {
 		action: BrowserAction,
 		argument: string,
 		signal: AbortSignal,
+		target?: string,
 	): Promise<ToolResult>;
 }
 
@@ -81,17 +88,31 @@ export async function executeTool(
 						: "",
 					signal,
 				),
+				...((call.action === "window_list" || call.action === "ui_inspect") && {
+					source: {
+						kind: "screen" as const,
+						title: call.target || "Окна Windows",
+					},
+				}),
 			};
 		case "browser_open":
 		case "browser_search":
 		case "browser_read":
 		case "browser_links":
 		case "browser_buttons":
+		case "browser_fields":
 		case "browser_click":
+		case "browser_type":
+		case "browser_scroll":
 		case "browser_follow":
 		case "browser_back":
 		case "browser_vision":
-			return environment.browser(call.action, arg, signal);
+			return environment.browser(
+				call.action,
+				call.action === "browser_type" ? call.argument : arg,
+				signal,
+				call.target,
+			);
 		case "play_video": {
 			const video = await resolveVideo(arg, signal);
 			signal.throwIfAborted();
@@ -105,6 +126,44 @@ export async function executeTool(
 						status: "dispatched",
 						text: "Передал браузеру ссылку на ролик YouTube.",
 					};
+		}
+		case "play_recommendation": {
+			const recommendation = async (wait: boolean) => {
+				try {
+					return youtubeWatch(
+						await desktopAction(
+							"youtube_recommendation",
+							wait ? "wait" : "",
+							"",
+							AbortSignal.any([
+								signal,
+								AbortSignal.timeout(wait ? 12000 : 5500),
+							]),
+						),
+					);
+				} catch {
+					signal.throwIfAborted();
+					return undefined;
+				}
+			};
+			let video = await recommendation(false);
+			if (!video) {
+				signal.throwIfAborted();
+				await shell.openExternal(youtubeHome);
+				video = await recommendation(true);
+			}
+			if (video) {
+				signal.throwIfAborted();
+				await shell.openExternal(video);
+				return {
+					status: "dispatched",
+					text: "Выбрал ролик с главной YouTube и передал браузеру прямую ссылку.",
+				};
+			}
+			return {
+				status: "fallback",
+				text: "Открыл главную YouTube. Браузер пока не показал доступные ролики. Войди в свой профиль, если нужно, и повтори команду с открытой главной.",
+			};
 		}
 		case "search_video":
 			await shell.openExternal(videoSearch(arg).href);
@@ -231,6 +290,7 @@ export async function executeTool(
 				text: matches.join("\n") || "Совпадений в просмотренных файлах нет.",
 			};
 		}
+		case "open_file":
 		case "read_document": {
 			const path = await resolveDocument(
 				arg,
@@ -241,7 +301,89 @@ export async function executeTool(
 				],
 				signal,
 			);
-			return readDocument(path, environment.protectedFiles, signal);
+			if (call.action === "read_document")
+				return readDocument(path, environment.protectedFiles, signal);
+			if (
+				!/\.(?:txt|md|csv|tsv|pdf|docx|xlsx|pptx|png|jpe?g|gif|webp|bmp|mp[34]|wav|log)$/iu.test(
+					path,
+				) ||
+				/(?:^|[\\/])api\.txt$/iu.test(path) ||
+				environment.protectedFiles.some(
+					(file) => file.toLowerCase() === path.toLowerCase(),
+				)
+			)
+				throw new Error("Этот тип файла недоступен для открытия командой.");
+			signal.throwIfAborted();
+			if (await shell.openPath(path))
+				throw new Error("Windows не открыла файл.");
+			return { status: "dispatched", text: `Открыл файл ${path}` };
+		}
+		case "list_folder":
+		case "open_folder": {
+			const label = arg.replace(/^[«"']|[»"']$/gu, "");
+			const aliases = new Map([
+				["документы", app.getPath("documents")],
+				["загрузки", app.getPath("downloads")],
+				["рабочий стол", app.getPath("desktop")],
+			]);
+			const candidate = aliases.get(label.toLowerCase()) ?? label;
+			if (!isAbsolute(candidate) || /^(?:\\\\|\/\/)/u.test(candidate))
+				throw new Error(
+					"Укажите полный путь или назовите документы, загрузки или рабочий стол.",
+				);
+			const folder = await realpath(candidate).catch(() => undefined);
+			if (
+				!folder ||
+				/^(?:\\\\|\/\/)/u.test(folder) ||
+				!(await stat(folder)).isDirectory()
+			)
+				throw new Error("Локальная папка недоступна.");
+			signal.throwIfAborted();
+			if (call.action === "open_folder") {
+				if (await shell.openPath(folder))
+					throw new Error("Windows не открыла папку.");
+				return { status: "dispatched", text: `Открыл папку ${folder}` };
+			}
+			const entries: string[] = [];
+			for await (const entry of await opendir(folder)) {
+				signal.throwIfAborted();
+				if (entry.name.startsWith(".") || /^api\.txt$/iu.test(entry.name))
+					continue;
+				entries.push(`${entry.name}${entry.isDirectory() ? "/" : ""}`);
+				if (entries.length >= 70) break;
+			}
+			return {
+				text:
+					entries.sort((a, b) => a.localeCompare(b, "ru")).join("\n") ||
+					"В папке нет видимых файлов.",
+				source: { kind: "file", title: basename(folder) },
+			};
+		}
+		case "create_text_file": {
+			const path = await createTextFile(
+				call.argument,
+				call.target,
+				app.getPath("desktop"),
+				signal,
+			);
+			return { text: `Создал файл ${path}`, artifact: path };
+		}
+		case "analyze_window": {
+			const handle = await desktopAction("window_handle", "", arg, signal);
+			const sources = await desktopCapturer.getSources({
+				types: ["window"],
+				thumbnailSize: { width: 1600, height: 1000 },
+			});
+			signal.throwIfAborted();
+			const source = sources.find((item) => item.id === `window:${handle}:0`);
+			if (!source || source.thumbnail.isEmpty())
+				throw new Error("Не удалось получить снимок указанного окна.");
+			return {
+				text: `Снимок окна «${source.name}»`,
+				analyze: true,
+				image: `data:image/jpeg;base64,${source.thumbnail.toJPEG(88).toString("base64")}`,
+				source: { kind: "screen", title: source.name },
+			};
 		}
 		case "analyze_screen":
 		case "screenshot": {
@@ -255,7 +397,7 @@ export async function executeTool(
 			});
 			const source =
 				sources.find((item) => item.display_id === String(display.id)) ??
-				sources[0];
+				(sources.length === 1 ? sources[0] : undefined);
 			signal.throwIfAborted();
 			if (!source || source.thumbnail.isEmpty())
 				throw new Error("Не удалось получить изображение.");

@@ -111,6 +111,43 @@ function buttonScript(label: string | null) {
 	})()`;
 }
 
+function fieldScript(edit: { label: string; value: string } | null) {
+	return `(() => {
+		const edit = ${JSON.stringify(edit)};
+		const clean = value => String(value || '').replace(/\\s+/g,' ').trim();
+		const fields = Array.from(document.querySelectorAll('input:not([type]),input[type=text],input[type=search],input[type=email],input[type=url],input[type=tel],textarea')).flatMap(element => {
+			if (element.disabled || element.readOnly || !element.getClientRects().length || getComputedStyle(element).visibility !== 'visible') return [];
+			const labelIds = (element.getAttribute('aria-labelledby') || '').split(/\\s+/g);
+			const labelled = labelIds.map(id => document.getElementById(id)?.innerText || '').join(' ');
+			const name = clean(element.getAttribute('aria-label') || labelled.trim() || Array.from(element.labels || []).map(label => label.innerText).join(' ').trim() || element.placeholder || element.title);
+			return name ? [{ element, name }] : [];
+		});
+		if (!edit) return Array.from(new Set(fields.map(item => item.name.slice(0,120)))).slice(0,24);
+		const matches = fields.filter(item => item.name.toLowerCase() === edit.label.toLowerCase());
+		if (matches.length !== 1) return false;
+		const field = matches[0].element;
+		const prototype = field instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+		field.focus();
+		Object.getOwnPropertyDescriptor(prototype,'value').set.call(field,edit.value);
+		field.dispatchEvent(new Event('input',{bubbles:true,composed:true}));
+		return field.isConnected && field.value === edit.value;
+	})()`;
+}
+
+function scrollScript(direction: "up" | "down") {
+	return `(() => {
+		const page = document.scrollingElement;
+		const multiplier = ${direction === "up" ? -1 : 1};
+		let surface = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+		while (surface && surface !== page && !(/auto|scroll/.test(getComputedStyle(surface).overflowY) && surface.scrollHeight > surface.clientHeight)) surface = surface.parentElement;
+		surface ||= page;
+		if (!surface) return false;
+		const before = surface.scrollTop;
+		surface.scrollBy({top: multiplier * Math.round(surface.clientHeight * 0.75),behavior:'instant'});
+		return surface.scrollTop !== before;
+	})()`;
+}
+
 function linkAddress(value: string) {
 	const url = webUrl(value);
 	if (!url) return;
@@ -158,8 +195,58 @@ export class AssistantBrowser {
 		action: BrowserAction,
 		argument: string,
 		signal: AbortSignal,
+		target?: string,
 	): Promise<ToolResult> {
 		signal.throwIfAborted();
+		if (
+			action === "browser_fields" ||
+			action === "browser_type" ||
+			action === "browser_scroll"
+		) {
+			const browser = this.current();
+			this.checkPage(browser);
+			const edit =
+				action === "browser_type"
+					? { label: singleLine(target ?? ""), value: argument }
+					: null;
+			if (edit && (!edit.label || !edit.value.trim()))
+				throw new Error("Укажите название поля и текст для ввода.");
+			if (
+				action === "browser_scroll" &&
+				argument !== "up" &&
+				argument !== "down"
+			)
+				throw new Error("Укажите направление прокрутки.");
+			const code =
+				action === "browser_scroll"
+					? scrollScript(argument === "up" ? "up" : "down")
+					: fieldScript(edit);
+			const result = await bounded(
+				browser.contents.executeJavaScriptInIsolatedWorld(991, [
+					{ code },
+				]) as Promise<boolean | string[]>,
+				AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+			);
+			if (edit) {
+				if (result !== true)
+					throw new Error(
+						"Не удалось заполнить поле. Укажите точное название одного видимого поля.",
+					);
+				return { text: `Заполнил поле «${edit.label}».` };
+			}
+			if (action === "browser_scroll")
+				return {
+					text: result
+						? "Прокрутил страницу."
+						: "Дальше в этом направлении прокрутки нет.",
+				};
+			return {
+				text:
+					Array.isArray(result) && result.length
+						? result.join("\n")
+						: "На странице нет видимых текстовых полей.",
+			};
+		}
 		if (action === "browser_buttons" || action === "browser_click") {
 			const browser = this.current();
 			this.checkPage(browser);
@@ -364,7 +451,10 @@ export class AssistantBrowser {
 				nodeIntegration: false,
 			},
 		});
-		if (process.platform === "win32") window.setAppDetails(this.appDetails);
+		if (process.platform === "win32") {
+			window.setIcon(this.icon);
+			window.setAppDetails(this.appDetails);
+		}
 		const view = new WebContentsView({
 			webPreferences: {
 				session: netSession,
@@ -538,8 +628,9 @@ export class AssistantBrowser {
 
 	private links(snapshot: Snapshot): ToolResult {
 		const links = snapshot.links.slice(0, 24);
-		const entries = links
-			.map((link, index) => `${index + 1}. ${link.label} · ${link.url}`);
+		const entries = links.map(
+			(link, index) => `${index + 1}. ${link.label} · ${link.url}`,
+		);
 		return {
 			text: entries.length
 				? [snapshot.title, ...entries].join("\n")

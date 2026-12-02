@@ -64,9 +64,13 @@ function start() {
 		}
 	}
 	const icon = nativeImage.createFromPath(join(root, "ui/assistant-small.png"));
+	const installedIcon = join(process.resourcesPath, "invoke.ico");
 	const appDetails = {
 		appId,
-		appIconPath: app.isPackaged ? process.execPath : join(root, "build/icon.ico"),
+		appIconPath:
+			app.isPackaged && existsSync(installedIcon)
+				? installedIcon
+				: join(root, "build/icon.ico"),
 		relaunchDisplayName: productName,
 		relaunchCommand: app.isPackaged
 			? `"${process.execPath}"`
@@ -152,7 +156,10 @@ function start() {
 			nodeIntegration: false,
 		},
 	});
-	if (process.platform === "win32") win.setAppDetails(appDetails);
+	if (process.platform === "win32") {
+		win.setIcon(icon);
+		win.setAppDetails(appDetails);
+	}
 	const placement = new WidgetWindow(
 		win,
 		(bounds) => db.write("position", [bounds.x, bounds.y]),
@@ -492,8 +499,8 @@ function start() {
 							move: (position, monitor, abort) =>
 								placement.move(position, monitor, abort),
 							protectedFiles: protectedFiles(),
-							browser: (action, argument, abort) =>
-								browser.execute(action, argument, abort),
+							browser: (action, argument, abort, target) =>
+								browser.execute(action, argument, abort, target),
 						});
 					},
 					{

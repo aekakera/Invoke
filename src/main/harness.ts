@@ -5,15 +5,23 @@ export const actions = [
 	"open_site",
 	"web_search",
 	"play_video",
+	"play_recommendation",
 	"search_video",
 	"find_file",
 	"read_document",
+	"create_text_file",
+	"open_file",
+	"list_folder",
+	"open_folder",
 	"browser_open",
 	"browser_search",
 	"browser_read",
 	"browser_links",
 	"browser_buttons",
+	"browser_fields",
 	"browser_click",
+	"browser_type",
+	"browser_scroll",
 	"browser_follow",
 	"browser_back",
 	"browser_vision",
@@ -26,6 +34,7 @@ export const actions = [
 	"system_info",
 	"screenshot",
 	"analyze_screen",
+	"analyze_window",
 	"window_list",
 	"window_focus",
 	"window_state",
@@ -50,6 +59,7 @@ export interface ToolResult {
 	image?: string;
 	source?: Evidence;
 	links?: string[];
+	artifact?: string;
 }
 export interface ToolCall {
 	action: ToolAction;
@@ -104,6 +114,7 @@ export async function runSteps(
 			throw new PlanError("Это действие не следует из запроса.", 0, true);
 		if (
 			(step.action.startsWith("ui_") ||
+				step.action === "browser_type" ||
 				step.action === "window_focus" ||
 				step.action === "window_state") &&
 			!step.target?.trim()
@@ -152,10 +163,15 @@ export async function runSteps(
 				"ui_key",
 				"find_file",
 				"read_document",
+				"open_file",
+				"list_folder",
+				"open_folder",
+				"analyze_window",
 				"browser_open",
 				"browser_search",
 				"browser_follow",
 				"browser_click",
+				"browser_type",
 				"note",
 				"clipboard_write",
 			].includes(step.action) &&
@@ -166,6 +182,7 @@ export async function runSteps(
 			[
 				"read_document",
 				"analyze_screen",
+				"analyze_window",
 				"browser_read",
 				"browser_vision",
 			].includes(step.action) &&

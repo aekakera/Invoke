@@ -14,7 +14,10 @@ const toolLabels = {
 	browser_read: "Читаю страницу",
 	browser_links: "Смотрю ссылки",
 	browser_buttons: "Смотрю кнопки страницы",
+	browser_fields: "Смотрю поля страницы",
 	browser_click: "Нажимаю кнопку в браузере",
+	browser_type: "Заполняю поле",
+	browser_scroll: "Прокручиваю страницу",
 	browser_follow: "Перехожу по ссылке",
 	browser_back: "Возвращаюсь на страницу",
 	browser_vision: "Смотрю окно браузера",
@@ -22,6 +25,7 @@ const toolLabels = {
 	open_site: "Передаю адрес браузеру",
 	web_search: "Открываю поиск",
 	play_video: "Подбираю ролик YouTube",
+	play_recommendation: "Смотрю главную YouTube",
 	search_video: "Ищу на YouTube",
 	ui_type: "Ввожу текст",
 	window_focus: "Переключаю окно",
@@ -31,7 +35,12 @@ const toolLabels = {
 	move_self: "Перемещаю окно",
 	timer: "Ставлю таймер",
 	read_document: "Читаю документ",
+	open_file: "Открываю файл",
+	list_folder: "Смотрю содержимое папки",
+	open_folder: "Открываю папку",
+	create_text_file: "Создаю текстовый файл",
 	analyze_screen: "Подготавливаю снимок экрана",
+	analyze_window: "Подготавливаю снимок окна",
 };
 
 export function createSession(api, initial, events) {
@@ -128,7 +137,8 @@ export function createSession(api, initial, events) {
 		} catch (error) {
 			const message = errorText(error);
 			if (/timeout|timed out/iu.test(message)) {
-				const provider = state.settings.asrProvider === "cloudru" ? "GigaASR" : "Fish Audio";
+				const provider =
+					state.settings.asrProvider === "cloudru" ? "GigaASR" : "Fish Audio";
 				throw new Error(`${provider}. Истекло время ожидания распознавания.`);
 			}
 			throw error;
@@ -140,9 +150,11 @@ export function createSession(api, initial, events) {
 		const available = await api.voiceAvailable();
 		signal.throwIfAborted();
 		if (!available)
-			throw new Error(state.settings.asrProvider === "cloudru"
-				? "Подключи Cloud.ru в настройках API."
-				: "Подключи Fish Audio в настройках API.");
+			throw new Error(
+				state.settings.asrProvider === "cloudru"
+					? "Подключи Cloud.ru в настройках API."
+					: "Подключи Fish Audio в настройках API.",
+			);
 		let waiting = original === "wake";
 		const names = wakeNames(state.settings.name, state.settings.wakeAlias);
 		const recorder = await openRecorder(

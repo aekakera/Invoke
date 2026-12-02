@@ -5,6 +5,19 @@ import { recognizeIntent, requireMatchingPlan } from "../dist/main/intent.js";
 const signal = new AbortController().signal;
 const query = "Открой любое видео на имя Максима на утупе";
 
+test("personal recommendations use the browser home action instead of YouTube search", () => {
+	for (const command of [
+		"Открой любое видео в ютубе из моих рекоминдаций на главном",
+		"Включи первое видео с главной YouTube",
+		"Покажи ролик из моих рекомендаций",
+	]) {
+		assert.deepEqual(recognizeIntent(command), {
+			kind: "actions",
+			steps: [{ action: "play_recommendation", argument: "" }],
+		});
+	}
+});
+
 test("play, search, site and pasted watch URL are distinct", () => {
 	assert.deepEqual(videoIntent(query), {
 		action: "play_video",

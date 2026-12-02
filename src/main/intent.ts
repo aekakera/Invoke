@@ -6,6 +6,7 @@ import {
 	PlanError,
 } from "./harness.js";
 import { videoIntent } from "./video.js";
+import { textFileIntent } from "./text-file.js";
 import { parseMove } from "./window-layout.js";
 
 const previousWindow = Symbol("previousWindow");
@@ -16,6 +17,8 @@ export const documentRequest =
 	/^(?:прочитай|открой и прочитай|изучи|разбери|проанализируй|read)\s+(?:файл|документ|file|document)\s+(.+)$/iu;
 
 function localCommand(command: string): ToolCall | undefined {
+	const write = textFileIntent(command);
+	if (write) return write;
 	const placement = parseMove(command);
 	if (placement) return { action: "move_self", ...placement };
 	if (
@@ -25,13 +28,44 @@ function localCommand(command: string): ToolCall | undefined {
 	)
 		return { action: "window_list", argument: "" };
 	const plain = command.replace(/[?!.…]+$/u, "").trim();
-	if (/^(?:покажи|перечисли) кнопки (?:в браузере|на странице)$/iu.test(plain))
-		return { action: "browser_buttons", argument: "" };
+	const browserControls = plain.match(
+		/^(?:покажи|перечисли) (кнопки|поля(?: ввода)?) (?:в браузере|на странице)$/iu,
+	);
+	if (browserControls)
+		return {
+			action:
+				browserControls[1].toLowerCase() === "кнопки"
+					? "browser_buttons"
+					: "browser_fields",
+			argument: "",
+		};
+	const browserText = command.match(
+		/^(?:введи|напечатай|впиши|вставь)\s+(«[^»]+»|"[^"]+"|.+?)\s+в\s+поле\s+(«[^»]+»|"[^"]+"|.+?)\s+(?:в браузере|на странице)[.!?…]*$/iu,
+	);
+	if (browserText)
+		return {
+			action: "browser_type",
+			argument: browserText[1].replace(/^[«"]|[»"]$/gu, ""),
+			target: browserText[2].replace(/^[«"]|[»"]$/gu, ""),
+		};
+	const scroll = plain.match(
+		/^(?:прокрути|пролистай|листай)(?:\s+(?:страницу|сайт|окно))?\s+(вниз|вверх)(?:\s+(?:в окне |в )?(.+))?$/iu,
+	);
+	if (scroll) {
+		const down = scroll[1].toLowerCase() === "вниз";
+		const target = scroll[2]?.replace(/^[«"']|[»"']$/gu, "");
+		return target && !/^(?:браузере|invoke)$/iu.test(target)
+			? { action: "ui_key", argument: down ? "pagedown" : "pageup", target }
+			: { action: "browser_scroll", argument: down ? "down" : "up" };
+	}
 	const browserButton = plain.match(
-		/^(?:нажми|кликни)(?: на| по)?(?: кнопк[уе])?\s+[«"]([^»"]+)[»"]\s+в браузере$/iu,
+		/^(?:нажми|кликни)(?!\s+(?:(?:на|по)\s+)?ссылк[уе]\s)(?: на| по)?(?: кнопк[уе])?\s+(«[^»]+»|"[^"]+"|.+?)\s+(?:в браузере|на странице)$/iu,
 	);
 	if (browserButton)
-		return { action: "browser_click", argument: browserButton[1] };
+		return {
+			action: "browser_click",
+			argument: browserButton[1].replace(/^[«"]|[»"]$/gu, ""),
+		};
 	const browserOpen =
 		plain.match(
 			/^(?:открой (?:сайт )?(?:в браузере\s+)|перейди (?:в браузере )?на\s+)(.+)$/iu,
@@ -64,6 +98,27 @@ function localCommand(command: string): ToolCall | undefined {
 			/^(?:прочитай|посмотри|опиши|разбери)\s+(?:картинку|изображение|скриншот)\s+(.+)$/iu,
 		);
 	if (file) return { action: "read_document", argument: file[1] };
+	const openFile = plain.match(
+		/^(?:открой|покажи)\s+(?:файл|документ)\s+(.+)$/iu,
+	);
+	if (openFile) return { action: "open_file", argument: openFile[1] };
+	const folder = plain.match(
+		/^(открой|покажи|прочитай)\s+(?:(?:файлы|содержимое)\s+в\s+папке|папку)\s+(.+)$/iu,
+	);
+	if (folder)
+		return {
+			action:
+				folder[1].toLowerCase() === "открой" ? "open_folder" : "list_folder",
+			argument: folder[2],
+		};
+	const windowVision = plain.match(
+		/^(?:(?:посмотри|опиши|прочитай|проанализируй)\s+(?:на\s+)?окно|что (?:видно|написано) в окне)\s+(.+)$/iu,
+	);
+	if (windowVision)
+		return {
+			action: "analyze_window",
+			argument: windowVision[1].replace(/^[«"']|[»"']$/gu, ""),
+		};
 	const windowState = plain.match(
 		/^(сверни|разверни|восстанови|свернуть|развернуть|восстановить|minimize|maximize|restore)(?:\s+окно)?\s+(.+)$/iu,
 	);
@@ -252,7 +307,7 @@ function cleanCommand(text: string) {
 			"",
 		)
 		.replace(
-			/^(?:можешь|можете|мог бы|could you|can you)\s+(?:пожалуйста,?\s+)?(?=(?:открыть|открой|запустить|включить|показать|найти|свернуть|развернуть|восстановить|open|play|show|find)\s)/iu,
+			/^(?:можешь|можете|мог бы|could you|can you)\s+(?:пожалуйста,?\s+)?(?=(?:открыть|открой|создать|создай|сделать|сделай|запустить|включить|показать|найти|свернуть|развернуть|восстановить|open|play|show|find)\s)/iu,
 			"",
 		)
 		.replace(
@@ -280,11 +335,12 @@ function splitCommands(text: string) {
 	const commands = [];
 	let start = 0;
 	for (const match of text.matchAll(
-		/«[^»]*»|"[^"]*"|(?:[,;]\s*|\s+)(?:(?:и\s+)?(?:затем|потом)|and then|then)\s+|(?:[,;]\s*|\s+)и\s+(?=(?:открой|запусти|включи|найди|покажи|соверши|сделай|напечатай|нажми|кликни|сверни|разверни|восстанови|переместись|передвинься|уйди|вернись|прочитай|поставь|установи|open|play|show|find|launch)\s)/giu,
+		/«[^»]*»|"[^"]*"|(?:[,;]\s*|\s+)(?:(?:и\s+)?(?:затем|потом)|and then|then)\s+|(?:[,;]\s*|\s+)и\s+(?=(?:открой|запусти|включи|найди|покажи|создай|соверши|сделай|напечатай|нажми|кликни|сверни|разверни|восстанови|переместись|передвинься|уйди|вернись|прочитай|поставь|установи|open|play|show|find|launch)\s)/giu,
 	)) {
 		if (/^["«]/u.test(match[0])) continue;
 		const part = text.slice(start, match.index);
 		if (
+			textFileIntent(part)?.argument ||
 			/^(?:напечатай|вставь|напиши|запомни|заметка|скопируй|copy|remember)\s/iu.test(
 				part,
 			)
